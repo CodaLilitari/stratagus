@@ -32,9 +32,12 @@
 #include "stratagus.h"
 
 #include "interface.h"
+#include "player.h"
 #include "results.h"
 #include "trigger.h"
 #include "script.h"
+#include "unit.h"
+#include "unittype.h"
 
 namespace
 {
@@ -216,4 +219,48 @@ TEST_CASE("Trigger ActionDraw")
 	CHECK_FALSE(GameRunning);
 	CHECK(GamePaused);
 	CHECK(GameResult == GameDraw);
+}
+
+TEST_CASE("GetNumOpponents ignores walls, including both legacy wall types")
+{
+	extern int GetNumOpponents(int player);
+
+	auto &enemy = Players[1];
+	REQUIRE(enemy.GetUnits().empty());
+	CUnitType wall;
+	wall.BoolFlag.resize(WALL_INDEX + 1);
+	CUnitType worker;
+	worker.BoolFlag.resize(WALL_INDEX + 1);
+	CUnit section;
+	section.Type = &wall;
+	CUnit peon;
+	peon.Type = &worker;
+
+	struct Restore
+	{
+		int index = Players[1].Index;
+		CUnitType *humanWall = UnitTypeHumanWall;
+		CUnitType *orcWall = UnitTypeOrcWall;
+		~Restore()
+		{
+			Players[1].Index = index;
+			Players[1].SetDiplomacyNeutralWith(Players[0]);
+			UnitTypeHumanWall = humanWall;
+			UnitTypeOrcWall = orcWall;
+		}
+	} restore;
+
+	enemy.Index = 1;
+	enemy.SetDiplomacyEnemyWith(Players[0]);
+	SUBCASE("wall flag") { wall.BoolFlag[WALL_INDEX].value = true; }
+	SUBCASE("human wall") { UnitTypeHumanWall = &wall; }
+	SUBCASE("orc wall") { UnitTypeOrcWall = &wall; }
+
+	enemy.AddUnit(section);
+	CHECK(GetNumOpponents(0) == 0);
+	enemy.AddUnit(peon);
+	CHECK(GetNumOpponents(0) == 1);
+	enemy.RemoveUnit(peon);
+	CHECK(GetNumOpponents(0) == 0);
+	enemy.RemoveUnit(section);
 }
