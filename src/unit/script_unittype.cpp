@@ -42,6 +42,7 @@
 #include "construct.h"
 #include "editor.h"
 #include "font.h"
+#include "game.h"
 #include "luacallback.h"
 #include "map.h"
 #include "player.h"
@@ -487,10 +488,14 @@ static int CclDefineUnitType(lua_State *l)
 	}
 	std::uint32_t redefine = 0;
 	bool forward_declaration = true;
+	bool restoringImage = SaveGameLoading && redefined;
 	//  Parse the list: (still everything could be changed!)
 	for (lua_pushnil(l); lua_next(l, 2); lua_pop(l, 1)) {
 		forward_declaration = false;
 		std::string_view value = LuaToString(l, -2);
+		if (value != "Image") {
+			restoringImage = false;
+		}
 		if (value == "Name") {
 			type->Name = LuaToString(l, -1);
 		} else if (value == "Image") {
@@ -1186,7 +1191,9 @@ static int CclDefineUnitType(lua_State *l)
 		if (redefine & redefineSprite) {
 			LoadUnitTypeSprite(*type);
 		}
-		UpdateUnitStats(*type, 1);
+		// A tileset may reapply an image after DefineUnitStats has restored
+		// upgrades. Keep those player stats when only the artwork changes.
+		UpdateUnitStats(*type, !restoringImage || forward_declaration);
 	}
 	return 0;
 }

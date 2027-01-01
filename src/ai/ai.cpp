@@ -286,6 +286,9 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 	file.printf("  \"script\", \"%s\",\n", ai.Script.c_str());
 	file.printf("  \"script-debug\", %s,\n", ai.ScriptDebug ? "true" : "false");
 	file.printf("  \"sleep-cycles\", %lu,\n", ai.SleepCycles);
+	if (!ai.BuildDepots) {
+		file.printf("  \"build-depots\", false,\n");
+	}
 
 	//  All forces
 	for (size_t i = 0; i < ai.Force.Size(); ++i) {
@@ -306,6 +309,20 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 		}
 		file.printf("},\n    \"state\", %d, \"goalx\", %d, \"goaly\", %d,",
 					static_cast<int>(ai.Force[i].State), ai.Force[i].GoalPos.x, ai.Force[i].GoalPos.y);
+		// Older loaders ignore named fields in each force's positional table.
+		if (const auto script = ai.Force.GetScriptIndex(static_cast<unsigned int>(i))) {
+			file.printf(" script = %u,", *script);
+		}
+		const auto &force = ai.Force[i];
+		if (force.FormerForce != -1) {
+			file.printf(" former = %d,", force.FormerForce);
+		}
+		if (force.HomePos != Vec2i(-1, -1)) {
+			file.printf(" home_x = %d, home_y = %d,", force.HomePos.x, force.HomePos.y);
+		}
+		if (force.WaitOnRallyPoint != AI_WAIT_ON_RALLY_POINT) {
+			file.printf(" rally_wait = %d,", force.WaitOnRallyPoint);
+		}
 		file.printf("},\n");
 	}
 
@@ -377,6 +394,21 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 	//
 	file.printf("  \"building\", {");
 	const size_t UnitTypeBuiltCount = ai.UnitTypeBuilt.size();
+	// The positional list contains optional "onpos" fields. Index retry
+	// times by request, leaving that list intact for older loaders.
+	bool hasRetry = false;
+	for (size_t i = 0; i < UnitTypeBuiltCount; ++i) {
+		if (const auto wait = ai.UnitTypeBuilt[i].Wait) {
+			if (!hasRetry) {
+				file.printf("retry = {");
+				hasRetry = true;
+			}
+			file.printf("[%u] = %lu, ", static_cast<unsigned int>(i + 1), wait);
+		}
+	}
+	if (hasRetry) {
+		file.printf("}, ");
+	}
 	for (size_t i = 0; i != UnitTypeBuiltCount; ++i) {
 		const AiBuildQueue &queue = ai.UnitTypeBuilt[i];
 		/* rb - for backward compatibility of save format we have to put it first */

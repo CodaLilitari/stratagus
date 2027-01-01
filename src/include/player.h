@@ -225,6 +225,7 @@ public:
 	void Init(PlayerTypes type);
 	void Save(CFile &file) const;
 	void Load(lua_State *l);
+	void LoadUnitOrder(lua_State *l);
 
 	bool IsRevealed() const { return this->isRevealed; }
 	void SetRevealed(const bool revealed);

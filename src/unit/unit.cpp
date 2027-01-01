@@ -597,10 +597,10 @@ void CUnit::Init(const CUnitType &type)
 	}
 	ranges::fill(IndividualUpgrades, false);
 
-	// Set a heading for the unit if it Handles Directions
-	// Don't set a building heading, as only 1 construction direction
-	//   is allowed.
-	if (type.NumDirections > 1 && type.BoolFlag[NORANDOMPLACING_INDEX].value == false && !type.Building) {
+	// Saved units already have a direction and frame. Picking another heading
+	// before restoring them would advance the simulation's random state.
+	if (!SaveGameLoading && type.NumDirections > 1
+	    && !type.BoolFlag[NORANDOMPLACING_INDEX].value && !type.Building) {
 		Direction = (SyncRand() >> 8) & 0xFF; // random heading
 		UnitUpdateHeading(*this);
 	}
@@ -1118,9 +1118,12 @@ void CUnit::Place(const Vec2i &pos)
 	}
 	Removed = 0;
 	UnitInXY(*this, pos);
-	// Pathfinding info.
-	MarkUnitFieldFlags(*this);
-	// Tha cache list.
+	// LetUnitDie keeps the death animation in the map cache without
+	// blocking movement. Keep the saved field flags on reload as well.
+	if (!SaveGameLoading || CurrentAction() != UnitAction::Die) {
+		MarkUnitFieldFlags(*this);
+	}
+	// Keep dying units in the cache for rendering and spells.
 	Map.Insert(*this);
 	//  Calculate the seen count.
 	UnitCountSeen(*this);
@@ -1386,6 +1389,9 @@ void UnitLost(CUnit &unit)
 void UnitClearOrders(CUnit &unit)
 {
 	unit.Orders.clear();
+	// A suspended resource order holds a reference to the worker itself.
+	// Once its orders are cleared it can never resume that job.
+	unit.SavedOrder.reset();
 	unit.Orders.push_back(COrder::NewActionStill());
 }
 
@@ -1622,8 +1628,9 @@ void UnitCountSeen(CUnit &unit)
 	}
 
 	//
-	// Now here comes the tricky part. We have to go in and out of fog
-	// for players. Hopefully this works with shared vision just great.
+	// VisCount already contains the exact tile counts. Notify players whose
+	// visibility changed, including through shared vision, without adding
+	// a second count that the last tile leaving sight cannot remove.
 	//
 	for (int p = 0; p < PlayerMax; ++p) {
 		if (Players[p].Type != PlayerTypes::PlayerNobody || p == ThisPlayer->Index) {
@@ -1635,13 +1642,9 @@ void UnitCountSeen(CUnit &unit)
 					break;
 				}
 				UnitGoesOutOfFog(unit, Players[p]);
-				unit.VisCount[p]++;
 			}
 			if (oldv[p] && !newv) {
 				UnitGoesUnderFog(unit, Players[p]);
-				if (unit.VisCount[p]) {
-					unit.VisCount[p]--;
-				}
 			}
 		}
 	}
@@ -3384,6 +3387,10 @@ void CleanUnits()
 				unit->Remove(nullptr);
 			}
 			UnitClearOrders(*unit);
+		} else {
+			// Older saves can still have the last reference in SavedOrder.
+			// Drop it before Release(true) so Release cannot reenter itself.
+			unit->SavedOrder.reset();
 		}
 		unit->Release(true);
 	}

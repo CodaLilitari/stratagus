@@ -101,8 +101,11 @@ static int TransformUnitIntoType(CUnit &unit, const CUnitType &newtype)
 			unit.Type->MovementMask == newtype.MovementMask &&
 			unit.Type->TileHeight == newtype.TileHeight &&
 			unit.Type->TileWidth == newtype.TileWidth) {
-			// the unit is the same size and has the same flags,
-			// it can be here
+			// The footprint is unchanged, but the new type may have a
+			// different sight range. Remove the old coverage first.
+			if (!unit.Removed) {
+				MapUnmarkUnitSight(unit);
+			}
 		} else {
 			// the new type is sufficiently different, we check
 			// by removing the unit and looking at the map fields
@@ -166,12 +169,10 @@ static int TransformUnitIntoType(CUnit &unit, const CUnitType &newtype)
 	UpdateForNewUnit(unit, 1);
 	//  Update Possible sight range change
 	UpdateUnitSightRange(unit);
-	if (!container) {
-		if (removed) {
-			unit.Place(pos);
-			RestoreSelection();
-		}
-	} else {
+	if (removed) {
+		unit.Place(pos);
+		RestoreSelection();
+	} else if (container || !unit.Removed) {
 		MapMarkUnitSight(unit);
 	}
 	//

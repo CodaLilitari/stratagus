@@ -74,6 +74,7 @@
 #include "version.h"
 #include "video.h"
 
+#include <cmath>
 #include <memory>
 #include <SDL3_image/SDL_image.h>
 
@@ -601,7 +602,10 @@ void SetGameSpeed(int speed)
 */
 int GetGameSpeed()
 {
-	return ((static_cast<double>(CyclesPerSecond) - static_cast<double>(CYCLES_PER_SECOND) / 3) / CYCLES_PER_SECOND) * 100;
+	// SetGameSpeed truncates to whole cycles. Round the inverse up so that
+	// restoring the saved value after a menu returns to the same cycle rate.
+	const double aboveMinimum = CyclesPerSecond - CYCLES_PER_SECOND / 3.0;
+	return static_cast<int>(std::ceil(aboveMinimum * 100 / CYCLES_PER_SECOND));
 }
 
 /*----------------------------------------------------------------------------
@@ -1520,7 +1524,9 @@ static int CclSavedGameInfo(lua_State *l)
 				LuaError(l, "SaveFile too long");
 			}
 			ranges::copy(filename, CurrentMapPath);
-			if (LuaLoadFile(fs::path(StratagusLibPath) / filename) == -1) {
+			CurrentMapPath[filename.size()] = '\0';
+			// Match CreateGame's search path for relative map presentations.
+			if (LuaLoadFile(LibraryFileName(CurrentMapPath)) == -1) {
 				ErrorPrint("Load failed: '%s'\n", filename.data());
 			}
 		} else if (value == "SyncHash") {

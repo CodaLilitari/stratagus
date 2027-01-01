@@ -40,6 +40,7 @@
 #include "animation.h"
 #include "commands.h"
 #include "construct.h"
+#include "game.h"
 #include "interface.h"
 #include "map.h"
 #include "netconnect.h"
@@ -240,6 +241,7 @@ void PathFinderInput::Load(lua_State *l)
 	if (!lua_istable(l, -1)) {
 		LuaError(l, "incorrect argument in PathFinderInput::Load");
 	}
+	bool invalid = false;
 	const int args = 1 + lua_rawlen(l, -1);
 	for (int i = 1; i < args; ++i) {
 		const std::string_view tag = LuaToString(l, -1, i);
@@ -261,12 +263,16 @@ void PathFinderInput::Load(lua_State *l)
 		} else if (tag == "maxrange") {
 			this->maxRange = LuaToNumber(l, -1, i);
 		} else if (tag == "invalid") {
-			this->isRecalculatePathNeeded = true;
+			invalid = true;
 			--i;
 		} else {
 			LuaError(l, "PathFinderInput::Load: Unsupported tag: %s", tag.data());
 		}
 	}
+	// SetUnit starts with an invalid cache. A saved route can resume if its
+	// unit and goal are still usable. Subsequent order changes invalidate it.
+	isRecalculatePathNeeded = invalid || !unit || !unit->Type || unitSize != GetUnitSize()
+	                          || !Map.Info.IsPointOnMap(goalPos);
 }
 
 
@@ -299,12 +305,17 @@ void PathFinderOutput::Load(lua_State *l)
 				LuaError(l, "incorrect argument _");
 			}
 			const int subargs = lua_rawlen(l, -1);
-			if (subargs <= PathFinderOutput::MAX_PATH_LENGTH)
-			{
+			// Discard an unusable path so the next step computes a fresh one.
+			Length = 0;
+			if (subargs <= PathFinderOutput::MAX_PATH_LENGTH) {
 				for (int k = 0; k < subargs; ++k) {
-					this->Path[k] = LuaToNumber(l, -1, k + 1);
+					const int heading = LuaToNumber(l, -1, k + 1);
+					if (heading < 0 || static_cast<size_t>(heading) >= std::size(Heading2X)) {
+						Length = 0;
+						break;
+					}
+					Path[Length++] = static_cast<char>(heading);
 				}
-				this->Length = subargs;
 			}
 			lua_pop(l, 1);
 		} else {
@@ -417,6 +428,13 @@ static int CclUnit(lua_State *l)
 			if (!lua_istable(l, -1) || lua_rawlen(l, -1) != 4) {
 				LuaError(l, "incorrect argument");
 			}
+			// PlaceUnits rebuilds sight recursively from each host once all
+			// occupants have been loaded. Marking it here too leaves a second
+			// sight contribution after the last worker or passenger exits.
+			if (SaveGameLoading) {
+				lua_pop(l, 1);
+				continue;
+			}
 			Vec2i pos;
 			int w;
 			int h;
@@ -465,6 +483,12 @@ static int CclUnit(lua_State *l)
 		} else if (value == "attacked") {
 			// FIXME : unsigned long should be better handled
 			unit->Attacked = LuaToNumber(l, 2, j + 1);
+		} else if (value == "under-attack") {
+			const int remaining = LuaToNumber(l, 2, j + 1);
+			if (remaining < 0) {
+				LuaError(l, "Invalid under-attack countdown: %d", remaining);
+			}
+			unit->UnderAttack = remaining;
 		} else if (value == "auto-repair") {
 			unit->AutoRepair = 1;
 			--j;
@@ -616,7 +640,18 @@ static int CclUnit(lua_State *l)
 				lua_rawgeti(l, -1, k + 1);
 				CUnit *u = CclGetUnitFromRef(l);
 				lua_pop(l, 1);
-				u->AddInContainer(*unit);
+				if (SaveGameLoading) {
+					// SaveUnit writes the list in unload order. Inserting by board
+					// size again reverses ties and also depends on which units
+					// have been initialized so far.
+					if (!u || u == unit || u->Container) {
+						LuaError(l, "Invalid passenger in unit %d", slot);
+					}
+					u->Container = unit;
+					unit->InsideUnits.push_back(u);
+				} else {
+					u->AddInContainer(*unit);
+				}
 			}
 			lua_pop(l, 1);
 		} else if (value == "orders") {
@@ -708,7 +743,7 @@ static int CclUnit(lua_State *l)
 		MapMarkUnitSight(*unit);
 	}
 
-	if (!hadType && unit->Container) {
+	if (!SaveGameLoading && !hadType && unit->Container) {
 		// this unit was assigned to a container before it had a type, so we
 		// need to actually add it now, since only with a type do we know the
 		// BoardSize it takes up in the container

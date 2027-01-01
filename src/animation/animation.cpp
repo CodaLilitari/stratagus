@@ -434,7 +434,8 @@ void FreeAnimations()
 
 namespace
 {
-void SaveUnitUnitAnim(CFile &file, std::string_view name, const CUnit::_unit_anim_ &anim)
+void SaveUnitUnitAnim(CFile &file, std::string_view name, const CUnit::_unit_anim_ &anim,
+	                  const CAnimations *animations)
 {
 	file.printf("\"%s\", {", name.data());
 	file.printf("\"anim-wait\", %d,", anim.Wait);
@@ -442,6 +443,11 @@ void SaveUnitUnitAnim(CFile &file, std::string_view name, const CUnit::_unit_ani
 		file.printf("\"curr-anim\", %d,",
 		            static_cast<int>(std::distance(AnimationsArray.begin(), it)));
 		file.printf("\"anim\", %d,", static_cast<int>(anim.Anim));
+	} else if (animations && anim.CurrAnim == &animations->Research) {
+		// Named fields keep the existing animation indices stable for older saves.
+		file.printf(" research = %d,", static_cast<int>(anim.Anim));
+	} else if (animations && anim.CurrAnim == &animations->Upgrade) {
+		file.printf(" upgrade = %d,", static_cast<int>(anim.Anim));
 	}
 	if (anim.Unbreakable) {
 		file.printf(" \"unbreakable\",");
@@ -453,12 +459,13 @@ void SaveUnitUnitAnim(CFile &file, std::string_view name, const CUnit::_unit_ani
 
 /* static */ void CAnimations::SaveUnitAnim(CFile &file, const CUnit &unit)
 {
-	SaveUnitUnitAnim(file, "anim-data", unit.Anim);
+	SaveUnitUnitAnim(file, "anim-data", unit.Anim, unit.Type->Animations);
 	file.printf(", ");
-	SaveUnitUnitAnim(file, "wait-anim-data", unit.WaitBackup);
+	SaveUnitUnitAnim(file, "wait-anim-data", unit.WaitBackup, unit.Type->Animations);
 }
 
-static void LoadUnitUnitAnim(lua_State *l, int luaIndex, CUnit::_unit_anim_ &anim)
+static void LoadUnitUnitAnim(lua_State *l, int luaIndex, CUnit::_unit_anim_ &anim,
+	                         const CAnimations *animations)
 {
 	if (!lua_istable(l, luaIndex)) {
 		LuaError(l, "incorrect argument");
@@ -484,17 +491,33 @@ static void LoadUnitUnitAnim(lua_State *l, int luaIndex, CUnit::_unit_anim_ &ani
 			LuaError(l, "Unit anim-data: Unsupported tag: %s", value.data());
 		}
 	}
+	if (animations && !anim.CurrAnim) {
+		auto load = [&](const char *key, const auto &sequence) {
+			lua_getfield(l, luaIndex, key);
+			if (!lua_isnil(l, -1)) {
+				const int index = LuaToNumber(l, -1);
+				if (index < 0 || static_cast<std::size_t>(index) >= sequence.size()) {
+					LuaError(l, "Invalid %s animation position: %d", key, index);
+				}
+				anim.CurrAnim = &sequence;
+				anim.Anim = index;
+			}
+			lua_pop(l, 1);
+		};
+		load("research", animations->Research);
+		load("upgrade", animations->Upgrade);
+	}
 }
 
 
 /* static */ void CAnimations::LoadUnitAnim(lua_State *l, CUnit &unit, int luaIndex)
 {
-	LoadUnitUnitAnim(l, luaIndex, unit.Anim);
+	LoadUnitUnitAnim(l, luaIndex, unit.Anim, unit.Type->Animations);
 }
 
 /* static */ void CAnimations::LoadWaitUnitAnim(lua_State *l, CUnit &unit, int luaIndex)
 {
-	LoadUnitUnitAnim(l, luaIndex, unit.WaitBackup);
+	LoadUnitUnitAnim(l, luaIndex, unit.WaitBackup, unit.Type->Animations);
 }
 
 /**

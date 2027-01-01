@@ -155,6 +155,9 @@ void SaveUnit(const CUnit &unit, CFile &file)
 	file.printf("\"direction\", %d,\n  ", unit.Direction);
 	file.printf("\"damage-type\", %d,", unit.DamagedType);
 	file.printf("\"attacked\", %lu,\n ", unit.Attacked);
+	if (unit.UnderAttack > 0) {
+		file.printf(" \"under-attack\", %d,", unit.UnderAttack);
+	}
 	file.printf(" \"current-sight-range\", %d,", unit.CurrentSightRange);
 	if (unit.Burning) {
 		file.printf(" \"burning\",");

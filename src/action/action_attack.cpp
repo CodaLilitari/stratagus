@@ -170,8 +170,14 @@ void COrder_Attack::Save(CFile &file, const CUnit &unit) const /* override */
 	if (this->HasGoal()) {
 		file.printf(" \"goal\", \"%s\",", UnitReference(*this->GetGoal()).c_str());
 	}
+	if (const CUnit *target = this->offeredTarget) {
+		file.printf(" \"offered-target\", \"%s\",", UnitReference(*target).c_str());
+	}
 	file.printf(" \"tile\", {%d, %d},", this->goalPos.x, this->goalPos.y);
 	file.printf(" \"amove-tile\", {%d, %d},", this->attackMovePos.x, this->attackMovePos.y);
+	if (Sleep != 0) {
+		file.printf(" sleep = %d,", Sleep);
+	}
 	file.printf(" \"state\", %d", this->State);
 	file.printf("}");
 }
@@ -185,6 +191,11 @@ bool COrder_Attack::ParseSpecificData(lua_State *l,
 	if (value == "state") {
 		++j;
 		this->State = LuaToNumber(l, -1, j + 1);
+	} else if (value == "offered-target") {
+		++j;
+		lua_rawgeti(l, -1, j + 1);
+		this->offeredTarget = CclGetUnitFromRef(l);
+		lua_pop(l, 1);
 	} else if (value == "min-range") {
 		++j;
 		this->MinRange = LuaToNumber(l, -1, j + 1);
@@ -718,6 +729,11 @@ void COrder_Attack::MoveToTarget(CUnit &unit)
 	/// Order may be set as finished by outside code while playing animation.
 	/// In this case we must not execute code of MoveToTarget
 	if (unit.Anim.Unbreakable || this->Finished) {
+		// Attack-move cannot search during an unbreakable step. Count these cycles
+		// toward the next search, or slow units may travel several tiles between scans.
+		if (Sleep > 0 && !HasGoal() && IsAutoTargeting()) {
+			--Sleep;
+		}
 		return;
 	}
 	if (IsMovingToAttackPos()) {

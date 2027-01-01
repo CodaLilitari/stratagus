@@ -40,8 +40,9 @@ class COrder_Attack : public COrder
 	friend std::unique_ptr<COrder> COrder::NewActionAttack(const CUnit &attacker, const Vec2i &dest);
 	friend std::unique_ptr<COrder> COrder::NewActionAttackGround(const CUnit &attacker, const Vec2i &dest);
 public:
-	explicit COrder_Attack(bool ground) :
-		COrder(ground ? UnitAction::AttackGround : UnitAction::Attack)
+	explicit COrder_Attack(bool ground, unsigned char sleep = 0) :
+		COrder(ground ? UnitAction::AttackGround : UnitAction::Attack),
+		Sleep(sleep)
 	{}
 
 	std::unique_ptr<COrder> Clone() const override { return std::make_unique<COrder_Attack>(*this); }

@@ -367,6 +367,7 @@ public:
 
 	bool MouseScroll = false;                   /// Enable mouse scrolling
 	bool KeyScroll = false;                     /// Enable keyboard scrolling
+	bool FastEdgeScroll = true;                 /// Control accelerates mouse edge scrolling
 	/// Key Scroll Speed
 	int KeyScrollSpeed = 1;
 	/// Mouse Scroll Speed (screen-pixels per mouse-pixel)

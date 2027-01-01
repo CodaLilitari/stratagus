@@ -215,41 +215,36 @@ bool COrder_Board::WaitForTransporter(CUnit &unit)
 }
 
 /**
-**  Enter the transporter.
-**
-**  @param unit  Pointer to unit.
+**  Enter a transporter after confirming the passenger still fits.
 */
-static void EnterTransporter(CUnit &unit, COrder_Board &order)
+static void EnterTransporter(CUnit &unit, CUnit &transporter)
 {
-	CUnit *transporter = order.GetGoal();
-
-	Assert(transporter != nullptr);
-
-	if (!transporter->IsVisibleAsGoal(*unit.Player)) {
-		DebugPrint("Transporter gone\n");
-		return;
+	unit.Remove(&transporter);
+	transporter.BoardCount += unit.Type->BoardSize;
+	unit.Boarded = 1;
+	if (!unit.Player->AiEnabled) {
+		// Don't make anything funny after going out of the transporter.
+		CommandStopUnit(unit);
 	}
-
-	if (transporter->BoardCount < transporter->Type->MaxOnBoard) {
-		// Place the unit inside the transporter.
-		unit.Remove(transporter);
-		transporter->BoardCount += unit.Type->BoardSize;
-		unit.Boarded = 1;
-		if (!unit.Player->AiEnabled) {
-			// Don't make anything funny after going out of the transporter.
-			CommandStopUnit(unit);
-		}
-
-		if (IsOnlySelected(*transporter)) {
-			SelectedUnitChanged();
-		}
-		return;
+	if (IsOnlySelected(transporter)) {
+		SelectedUnitChanged();
 	}
-	DebugPrint("No free slot in transporter\n");
 }
 
 void COrder_Board::Execute(CUnit &unit) /* override */
 {
+	// A group can receive several boarding orders before the first ship fills up.
+	// Finish the current step before switching ships. Without a queued alternative,
+	// keep waiting for space on the requested transport.
+	if (!unit.Moving && !unit.Anim.Unbreakable && unit.Orders.size() > 1
+	    && unit.Orders[1]->Action == UnitAction::Board && unit.Orders[1]->IsValid()) {
+		const CUnit *transport = GetGoal();
+		if (!IsValid() || transport->BoardCount + unit.Type->BoardSize > transport->Type->MaxOnBoard) {
+			Finished = true;
+			return;
+		}
+	}
+
 	switch (this->State) {
 		// Wait for transporter
 		case State_WaitForTransporter:
@@ -261,9 +256,19 @@ void COrder_Board::Execute(CUnit &unit) /* override */
 			break;
 
 		case State_EnterTransporter: {
-			EnterTransporter(unit, *this);
-			this->Finished = true;
-			return ;
+			CUnit *transporter = GetGoal();
+			if (!transporter || !transporter->IsVisibleAsGoal(*unit.Player)) {
+				Finished = true;
+				return;
+			}
+			// Another passenger may have taken the last slot since our previous tick.
+			if (!CanTransport(*transporter, unit)) {
+				State = State_WaitForTransporter;
+				return;
+			}
+			EnterTransporter(unit, *transporter);
+			Finished = true;
+			return;
 		}
 		case State_Init:
 			if (unit.Wait) {

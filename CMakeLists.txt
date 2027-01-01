@@ -539,15 +539,22 @@ set(stratagus_generic_HDRS
 
 set(stratagus_tests_SRCS
 	tests/main.cpp
+	tests/stratagus/test_action_board.cpp
 	tests/stratagus/test_action_built.cpp
+	tests/stratagus/test_ai_force.cpp
 	tests/stratagus/test_depend.cpp
+	tests/stratagus/test_game_speed.cpp
 	tests/stratagus/test_format.cpp
 	tests/stratagus/test_luacallback.cpp
+	tests/stratagus/test_ui_scroll.cpp
 	tests/stratagus/test_missile_fire.cpp
 	tests/stratagus/test_pathfinder.cpp
+	tests/stratagus/test_sound_pan.cpp
 	tests/stratagus/test_shared_vision.cpp
 	tests/stratagus/test_shared_vision_stress.cpp
+	tests/stratagus/test_sound_offscreen.cpp
 	tests/stratagus/test_resource_cleanup.cpp
+	tests/stratagus/test_transport_capacity.cpp
 	tests/stratagus/test_sdl3.cpp
 	tests/stratagus/test_display.cpp
 	tests/stratagus/test_media_pack.cpp

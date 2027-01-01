@@ -37,6 +37,8 @@
 
 #include "unit_manager.h"
 #include "unit.h"
+#include "player.h"
+#include "util.h"
 #include "iolib.h"
 #include "script.h"
 
@@ -174,6 +176,21 @@ void CUnitManager::Save(CFile &file) const
 
 	for (const CUnit * unit : units) {
 		SaveUnit(*unit, file);
+	}
+
+	// Unit() appends in simulation order. An ownership change or a death
+	// can give a player a different order, which matters to the AI.
+	for (const CPlayer &player : Players) {
+		if (ranges::is_sorted(player.GetUnits(), {}, [](const CUnit *unit) {
+				return unit->UnitManagerData.unitSlot;
+			})) {
+			continue;
+		}
+		file.printf("if RestorePlayerUnitOrder then RestorePlayerUnitOrder(%d, {", player.Index);
+		for (const CUnit *unit : player.GetUnits()) {
+			file.printf("%d,", UnitNumber(*unit));
+		}
+		file.printf("}) end\n");
 	}
 }
 

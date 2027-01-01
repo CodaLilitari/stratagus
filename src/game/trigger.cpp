@@ -305,10 +305,12 @@ int GetNumOpponents(int player)
 	return ranges::count_if(Players, [&](const CPlayer &p) {
 		// Check the player opponents
 		// This player is our enemy and has units left.
-		// Don't count walls
+		// Legacy wall units turn into map tiles on completion and can lack the wall flag.
 		return (p.IsEnemy(Players[player]) || Players[player].IsEnemy(p))
 		    && ranges::any_of(p.GetUnits(), [](const CUnit *unit) {
-				   return unit->Type->BoolFlag[WALL_INDEX].value == false;
+				   const auto *type = unit->Type;
+				   return type != UnitTypeHumanWall && type != UnitTypeOrcWall
+				          && !type->BoolFlag[WALL_INDEX].value;
 			   });
 	});
 }

@@ -42,6 +42,7 @@
 #include "iolib.h"
 #include "map.h"
 #include "missile.h"
+#include "network.h"
 #include "parameters.h"
 #include "player.h"
 #include "replay.h"
@@ -198,6 +199,11 @@ void StartSavedGame(const std::string &filename)
 {
 	SaveGameLoading = true;
 	CleanPlayers();
+	// Single-player also schedules commands by cycle and player slot. A saved
+	// game skips NetworkOnStartGame and may reuse cycles with a different slot.
+	if (!IsNetworkGame()) {
+		NetworkResetCommandQueues();
+	}
 	LoadGame(ExpandPath(filename));
 
 	StartMap(filename, false);

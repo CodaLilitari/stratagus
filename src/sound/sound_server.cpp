@@ -337,7 +337,7 @@ void DispatchSoundCallbacks()
 	DispatchMusicFinished();
 }
 
-int SetChannelVolume(int channel, int volume)
+int SetChannelVolume(int channel, int volume, bool quiet)
 {
 	auto *track = GetTrack(channel);
 	if (!track) {
@@ -345,7 +345,8 @@ int SetChannelVolume(int channel, int volume)
 	}
 	const int previous = static_cast<int>(MIX_GetTrackGain(track) * MaxGain);
 	if (volume >= 0) {
-		const int gain = std::clamp(static_cast<int>(volume * VolumeScale), 0, MaxGain);
+		// Apply offscreen attenuation after clamping to the mixer ceiling.
+		const int gain = std::clamp(static_cast<int>(volume * VolumeScale), 0, MaxGain) / (quiet ? 2 : 1);
 		if (!MIX_SetTrackGain(track, static_cast<float>(gain) / MaxGain)) {
 			return -1;
 		}

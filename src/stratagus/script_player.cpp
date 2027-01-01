@@ -40,11 +40,13 @@
 #include "actions.h"
 #include "ai.h"
 #include "commands.h"
+#include "game.h"
 #include "map.h"
 #include "script.h"
 #include "unittype.h"
 #include "unit.h"
 #include "unit_find.h"
+#include "unit_manager.h"
 #include "upgrade.h"
 #include "video.h"
 
@@ -107,6 +109,40 @@ static int CclPlayer(lua_State *l)
 	}
 	player.Load(l);
 	return 0;
+}
+
+static int CclRestorePlayerUnitOrder(lua_State *l)
+{
+	LuaCheckArgs(l, 2);
+	const int index = LuaToNumber(l, 1);
+	if (!SaveGameLoading || index < 0 || index >= PlayerMax || !lua_istable(l, 2)) {
+		LuaError(l, "Invalid player unit order");
+	}
+	Players[index].LoadUnitOrder(l);
+	return 0;
+}
+
+void CPlayer::LoadUnitOrder(lua_State *l)
+{
+	if (lua_rawlen(l, 2) != Units.size()) {
+		LuaError(l, "Wrong unit count for player %d", Index);
+	}
+	for (size_t i = 0; i < Units.size(); ++i) {
+		const int slot = LuaToNumber(l, 2, i + 1);
+		if (slot < 0 || static_cast<unsigned int>(slot) >= UnitManager->GetUsedSlotCount()) {
+			LuaError(l, "Invalid unit slot: %d", slot);
+		}
+		const CUnit &unit = UnitManager->GetSlotUnit(slot);
+		const size_t from = unit.PlayerSlot;
+		// Entries before i are already in place. Reject duplicates and
+		// units belonging to another player before touching the list.
+		if (from < i || from >= Units.size() || Units[from] != &unit) {
+			LuaError(l, "Unexpected unit %d for player %d", slot, Index);
+		}
+		std::swap(Units[i], Units[from]);
+		Units[i]->PlayerSlot = i;
+		Units[from]->PlayerSlot = from;
+	}
 }
 
 void CPlayer::Load(lua_State *l)
@@ -1283,6 +1319,7 @@ static int CclSetAiType(lua_State *l)
 void PlayerCclRegister()
 {
 	lua_register(Lua, "Player", CclPlayer);
+	lua_register(Lua, "RestorePlayerUnitOrder", CclRestorePlayerUnitOrder);
 	lua_register(Lua, "ChangeUnitsOwner", CclChangeUnitsOwner);
 	lua_register(Lua, "GiveUnitsToPlayer", CclGiveUnitsToPlayer);
 	lua_register(Lua, "GetThisPlayer", CclGetThisPlayer);

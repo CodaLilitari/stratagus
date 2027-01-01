@@ -223,6 +223,19 @@ public:
 		throw std::runtime_error("Invalid force");
 	}
 
+	// Inspect the existing bindings without allocating a new group on save.
+	std::optional<unsigned int> GetScriptIndex(unsigned int force) const
+	{
+		for (unsigned int i = 0; i < AI_MAX_FORCES; ++i) {
+			if (script[i] == force) {
+				return i;
+			}
+		}
+		return std::nullopt;
+	}
+
+	void RestoreScriptForce(unsigned int index, unsigned int force) { script[index] = force; }
+
 	unsigned int getScriptForce(unsigned int index)
 	{
 		if (script[index] == -1) {

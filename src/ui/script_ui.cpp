@@ -143,6 +143,21 @@ static int CclGetMouseScrollSpeed(lua_State *l)
 	return 1;
 }
 
+/// Toggle additional acceleration when holding Control at a screen edge.
+static int CclSetFastEdgeScroll(lua_State *l)
+{
+	LuaCheckArgs(l, 1);
+	UI.FastEdgeScroll = LuaToBoolean(l, 1);
+	return 0;
+}
+
+static int CclGetFastEdgeScroll(lua_State *l)
+{
+	LuaCheckArgs(l, 0);
+	lua_pushboolean(l, UI.FastEdgeScroll);
+	return 1;
+}
+
 /**
 **  Set speed of middle-mouse scroll
 **
@@ -164,7 +179,7 @@ static int CclGetMouseScrollSpeedDefault(lua_State *l)
 {
 	LuaCheckArgs(l, 0);
 	lua_pushnumber(l, UI.MouseScrollSpeedDefault);
-	return 0;
+	return 1;
 }
 
 /**
@@ -188,7 +203,7 @@ static int CclGetMouseScrollSpeedControl(lua_State *l)
 {
 	LuaCheckArgs(l, 0);
 	lua_pushnumber(l, UI.MouseScrollSpeedControl);
-	return 0;
+	return 1;
 }
 
 /**
@@ -678,15 +693,21 @@ static int CclDefineViewports(lua_State *l)
 		if (value == "mode") {
 			UI.ViewportMode = (ViewportModeType)LuaToNumber(l, j + 1);
 		} else if (value == "viewport") {
-			if (!lua_istable(l, j + 1) && lua_rawlen(l, j + 1) != 3) {
+			if (i >= MAX_NUM_VIEWPORTS || !lua_istable(l, j + 1) || lua_rawlen(l, j + 1) != 3) {
 				LuaError(l, "incorrect argument");
 			}
 			UI.Viewports[i].MapPos.x = LuaToNumber(l, j + 1, 1);
 			UI.Viewports[i].MapPos.y = LuaToNumber(l, j + 1, 2);
 			const int slot = LuaToNumber(l, j + 1, 3);
-			if (slot != -1) {
-				UI.Viewports[i].Unit = &UnitManager->GetSlotUnit(slot);
+			UI.Viewports[i].Unit = slot == -1 ? nullptr : &UnitManager->GetSlotUnit(slot);
+			// Older saves store the top-left tile only.
+			UI.Viewports[i].Offset = {0, 0};
+			lua_getfield(l, j + 1, "offset");
+			if (lua_istable(l, -1)) {
+				UI.Viewports[i].Offset.x = LuaToNumber(l, -1, 1);
+				UI.Viewports[i].Offset.y = LuaToNumber(l, -1, 2);
 			}
+			lua_pop(l, 1);
 			++i;
 		} else {
 			LuaError(l, "Unsupported tag: %s", value.data());
@@ -1280,6 +1301,8 @@ void UserInterfaceCclRegister()
 	lua_register(Lua, "GetKeyScrollSpeed", CclGetKeyScrollSpeed);
 	lua_register(Lua, "SetMouseScrollSpeed", CclSetMouseScrollSpeed);
 	lua_register(Lua, "GetMouseScrollSpeed", CclGetMouseScrollSpeed);
+	lua_register(Lua, "SetFastEdgeScroll", CclSetFastEdgeScroll);
+	lua_register(Lua, "GetFastEdgeScroll", CclGetFastEdgeScroll);
 	lua_register(Lua, "SetMouseScrollSpeedDefault", CclSetMouseScrollSpeedDefault);
 	lua_register(Lua, "GetMouseScrollSpeedDefault", CclGetMouseScrollSpeedDefault);
 	lua_register(Lua, "SetMouseScrollSpeedControl", CclSetMouseScrollSpeedControl);

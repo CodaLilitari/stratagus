@@ -38,6 +38,7 @@
 ----------------------------------------------------------------------------*/
 
 #include "sound.h"
+#include "vec2i.h"
 
 /*----------------------------------------------------------------------------
 --  Definitons
@@ -49,8 +50,10 @@
 --  Functions
 ----------------------------------------------------------------------------*/
 
+/// Check a local effect's map pixel bounds against all active viewports.
+bool ShouldQuietSound(const PixelPos &position, const PixelSize &size, unsigned char range);
 /// Set the channel volume
-extern int SetChannelVolume(int channel, int volume);
+extern int SetChannelVolume(int channel, int volume, bool quiet = false);
 /// Set the channel stereo
 extern void SetChannelStereo(int channel, int stereo);
 /// Get the sample playing on a channel

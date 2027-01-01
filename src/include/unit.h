@@ -455,6 +455,7 @@ public:
 	bool GrayscaleIcons = false;       /// Use grayscaled icons for unavailable units, upgrades, etc
 	bool IconsShift = false;           /// Shift icons slightly when you press on them
 	bool StereoSound = true;           /// Enables/disables stereo sound effects
+	bool QuietOffscreenSounds = false; /// Reduce effects outside all viewports
 	bool MineNotifications = false;    /// Show mine is running low/depleted messages
 	bool DeselectInMine = false;       /// Deselect peasants in mines
 	bool NoStatusLineTooltips = false; /// Don't show messages on status line

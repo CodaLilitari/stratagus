@@ -275,6 +275,11 @@ void COrder_Resource::Save(CFile &file, const CUnit &unit) const /* override */
 		file.printf(" \"done-harvesting\",");
 	}
 	file.printf(" \"timetoharvest\", %d,", this->TimeToHarvest);
+	// Every fifth blocked move asks the AI to clear the way. Keep the
+	// partial count in a named field so older loaders can ignore it.
+	if (Range != 0) {
+		file.printf(" blocked_moves = %d,", Range);
+	}
 	file.printf(" \"state\", %d", this->State);
 	file.printf("}");
 }
@@ -307,6 +312,14 @@ bool COrder_Resource::ParseSpecificData(lua_State *l,
 	} else if (value == "state") {
 		++j;
 		this->State = LuaToNumber(l, -1, j + 1);
+		lua_getfield(l, -1, "blocked_moves");
+		if (!lua_isnil(l, -1)) {
+			Range = LuaToNumber(l, -1);
+			if (Range < 0 || Range >= 5) {
+				LuaError(l, "Invalid blocked move count: %d", Range);
+			}
+		}
+		lua_pop(l, 1);
 	} else if (value == "timetoharvest") {
 		++j;
 		this->TimeToHarvest = LuaToNumber(l, -1, j + 1);

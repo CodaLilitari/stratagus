@@ -61,9 +61,7 @@ enum {
 
 static bool CheckInvalidAutoCastVectors(const CUnit &unit)
 {
-	return ((unit.AutoCastSpell.empty() && unit.Type->CanCastSpell.empty())
-			|| (!unit.AutoCastSpell.empty() && !unit.Type->CanCastSpell.empty()
-				&& unit.AutoCastSpell.size() == unit.Type->CanCastSpell.size()));
+	return unit.AutoCastSpell.size() != unit.Type->CanCastSpell.size();
 }
 
 static void WarnInvalidAutoCastVectors(const CUnit &unit, const char *context)
@@ -102,6 +100,14 @@ void COrder_Still::Save(CFile &file, const CUnit &unit) const /* override */
 	}
 	if (this->Finished) {
 		file.printf(" \"finished\", ");
+	}
+	if (Sleep != 0) {
+		file.printf(" sleep = %d,", Sleep);
+	}
+	// Towers and units holding position can keep a goal between shots.
+	// Its reference is already included in the saved target's count.
+	if (this->HasGoal()) {
+		file.printf(" \"goal\", \"%s\",", UnitReference(*this->GetGoal()).c_str());
 	}
 	if (this->State != 0) { // useless to write default value
 		file.printf("\"state\", %d", this->State);
