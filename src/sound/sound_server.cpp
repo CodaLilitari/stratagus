@@ -49,6 +49,7 @@
 
 #include "iolib.h"
 #include "movie_audio.h"
+#include "media_pack.h"
 #include "unit.h"
 
 #include <SDL3/SDL.h>
@@ -427,12 +428,24 @@ MIX_Audio *LoadMusic(const std::string &name)
 	return currentMusic;
 }
 
+static MIX_Audio *LoadEffect(const std::string &source)
+{
+	const auto high = media::LocalPack.find(source, media::Kind::Sounds);
+	if (!high.empty()) {
+		if (auto *audio = LoadAudio(high.u8string(), true)) {
+			return audio;
+		}
+		ErrorPrint("Could not decode local sample for '%s'. Using original.\n", source.c_str());
+	}
+	return LoadAudio(source, true);
+}
+
 sdl::ChunkPtr LoadSample(const std::string &name)
 {
 	sdl::ChunkPtr sample(new SoundSample);
 	sample->Path = LibraryFileName(name);
 #ifndef DYNAMIC_LOAD
-	sample->Audio = LoadAudio(sample->Path, true);
+	sample->Audio = LoadEffect(sample->Path);
 	if (!sample->Audio) {
 		ErrorPrint("Can't load the sound '%s': %s\n", name.c_str(), SDL_GetError());
 		return nullptr;
@@ -460,7 +473,7 @@ static int PlaySample(SoundSample *sample, Origin *origin, void (*callback)(int 
 		return -1;
 	}
 	if (!sample->Audio) {
-		sample->Audio = LoadAudio(sample->Path, true);
+		sample->Audio = LoadEffect(sample->Path);
 		if (!sample->Audio) {
 			return -1;
 		}

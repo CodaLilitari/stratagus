@@ -37,6 +37,8 @@
 #include "stratagus.h"
 
 #include "display.h"
+#include "media_detail.h"
+#include "media_pack.h"
 #include "game.h"
 #include "network.h"
 #include "online_service.h"
@@ -83,6 +85,7 @@ SDL_Renderer *TheRenderer = nullptr; /// Internal screen
 SDL_Texture *TheTexture; /// Internal screen
 SDL_Surface *TheScreen; /// Internal screen
 
+static SDL_Texture *DetailTexture = nullptr; // owned by TheRenderer
 static SDL_Texture *ScanlineTexture = nullptr; // owned by TheRenderer
 static SDL_Rect Rects[100];
 static int NumRects;
@@ -123,6 +126,8 @@ static void CleanUpVideoSdl()
 		SDL_DestroyRenderer(TheRenderer);
 		TheTexture = nullptr; // owned by the renderer
 		ScanlineTexture = nullptr;
+		DetailTexture = nullptr;
+		media::Detail = {};
 		TheRenderer = nullptr;
 	}
 	if (TheWindow) {
@@ -767,6 +772,39 @@ static void RenderBenchmarkOverlay()
 	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
 }
 
+// Allocate the extra plane only when a pack is active and the display
+// can show more samples than the logical framebuffer. Re-evaluate after
+// presentation to follow window size and fullscreen changes.
+void BeginDetailFrame()
+{
+	SDL_FRect rect{};
+	const bool high = media::LocalPack.enabled(media::Kind::Textures) && TheRenderer && TheScreen
+	                  && SDL_GetRenderLogicalPresentationRect(TheRenderer, &rect)
+	                  && rect.w > TheScreen->w && rect.h > TheScreen->h;
+	media::Detail.begin(high ? TheScreen : nullptr);
+}
+
+static SDL_Texture *UploadDetail()
+{
+	if (!media::Detail.watches(TheScreen)) return nullptr;
+	const int width = 2 * TheScreen->w;
+	const int height = 2 * TheScreen->h;
+	if (!DetailTexture || DetailTexture->w != width || DetailTexture->h != height) {
+		if (DetailTexture) SDL_DestroyTexture(DetailTexture);
+		DetailTexture = SDL_CreateTexture(TheRenderer, TheScreen->format, SDL_TEXTUREACCESS_STREAMING, width, height);
+	}
+	if (!DetailTexture || !SDL_SetTextureScaleMode(DetailTexture, display::ScaleMode(Video.ScaleQuality))
+	    || !SDL_SetTextureBlendMode(DetailTexture, SDL_BLENDMODE_NONE)) {
+		return nullptr;
+	}
+	void *pixels = nullptr;
+	int stride = 0;
+	if (!SDL_LockTexture(DetailTexture, nullptr, &pixels, &stride)) return nullptr;
+	media::Detail.compose(pixels, stride, display::ParseTone(Video.ToneName));
+	SDL_UnlockTexture(DetailTexture);
+	return DetailTexture;
+}
+
 // Tone adjustments operate on a copy at upload, including in software mode.
 static bool UploadPixels(SDL_Texture *texture, const void *pixels, int pitch)
 {
@@ -819,15 +857,18 @@ void RealizeVideoMemory()
 {
 	++FrameCounter;
 	if (Preference.FrameSkip && (FrameCounter & Preference.FrameSkip)) {
+		BeginDetailFrame();
 		return;
 	}
 	if (NumRects) {
-		if (!UploadPixels(TheTexture, TheScreen->pixels, TheScreen->pitch)) {
+		auto *frame = UploadDetail();
+		if (!frame && !UploadPixels(TheTexture, TheScreen->pixels, TheScreen->pitch)) {
 			ErrorPrint("Video upload failed: %s\n", SDL_GetError());
 		}
-		if (!RenderWithShader(TheRenderer, TheWindow, TheTexture)) {
+		if (!frame) frame = TheTexture;
+		if (!RenderWithShader(TheRenderer, TheWindow, frame)) {
 			SDL_RenderClear(TheRenderer);
-			SDL_RenderTexture(TheRenderer, TheTexture, nullptr, nullptr);
+			SDL_RenderTexture(TheRenderer, frame, nullptr, nullptr);
 		}
 		DrawScanlines();
 		if (Parameters::Instance.benchmark) {
@@ -835,6 +876,7 @@ void RealizeVideoMemory()
 		}
 		SDL_RenderPresent(TheRenderer);
 		NumRects = 0;
+		BeginDetailFrame();
 	}
 	if (!Preference.HardwareCursor) {
 		HideCursor();

@@ -90,6 +90,8 @@
 #include "font.h"
 #include "iolib.h"
 #include "map.h"
+#include "media_pack.h"
+#include "media_detail.h"
 #include "ui.h"
 #include "widgets.h"
 
@@ -347,6 +349,7 @@ bool CVideo::ResizeScreen(int w, int h)
 		SDL_DestroyTexture(TheTexture);
 	}
 	TheTexture = texture.release();
+	BeginDetailFrame();
 
 	if (Gui) {
 		if (auto graphics = dynamic_cast<gcn::SDLGraphics *>(Gui->getGraphics())) {
@@ -503,10 +506,45 @@ static int CclGetVideoPresentation(lua_State *l)
 	return 1;
 }
 
+// Consult packs once at startup. Game preferences select groups before
+// resources are decoded. Runtime changes take effect on the next launch.
+static int CclSetMediaPackEnabled(lua_State *l)
+{
+	LuaCheckArgs(l, 3);
+	media::LocalPack.enable(LuaToBoolean(l, 1), LuaToBoolean(l, 2), LuaToBoolean(l, 3));
+	return 0;
+}
+
+static int CclGetMediaPackInfo(lua_State *l)
+{
+	LuaCheckArgs(l, 0);
+	const auto &pack = media::LocalPack;
+	const auto group = [l, &pack](const char *key, media::Kind kind) {
+		const auto index = static_cast<unsigned>(kind);
+		lua_createtable(l, 0, 3);
+		lua_pushinteger(l, pack.available()[index]);
+		lua_setfield(l, -2, "count");
+		lua_pushinteger(l, pack.selected()[index]);
+		lua_setfield(l, -2, "verified");
+		lua_pushboolean(l, pack.enabled(kind));
+		lua_setfield(l, -2, "active");
+		lua_setfield(l, -2, key);
+	};
+	lua_createtable(l, 0, 4);
+	group("textures", media::Kind::Textures);
+	group("sounds", media::Kind::Sounds);
+	group("movies", media::Kind::Movies);
+	lua_pushinteger(l, pack.rejected());
+	lua_setfield(l, -2, "skipped");
+	return 1;
+}
+
 void VideoCclRegister()
 {
 	lua_register(Lua, "SetVideoSyncSpeed", CclSetVideoSyncSpeed);
 	lua_register(Lua, "SetVideoScaleQuality", CclSetVideoScaleQuality);
+	lua_register(Lua, "SetMediaPackEnabled", CclSetMediaPackEnabled);
+	lua_register(Lua, "GetMediaPackInfo", CclGetMediaPackInfo);
 	lua_register(Lua, "GetVideoRenderDrivers", CclGetVideoRenderDrivers);
 	lua_register(Lua, "SetPreferredRenderer", CclSetPreferredRenderer);
 	lua_register(Lua, "SetPreferredWindowScale", CclSetPreferredWindowScale);
@@ -546,6 +584,7 @@ void BlitSurfaceAlphaBlending_32bpp(const SDL_Surface *srcSurface, const SDL_Rec
 	const uint32_t *const src = static_cast<uint32_t *>(srcSurface->pixels);
 	uint32_t *const dst = static_cast<uint32_t *>(dstSurface->pixels);
 
+	const bool detail = media::Detail.watches(dstSurface);
 	#pragma omp parallel if(enableMT)
 	{
 		/// TODO: change numOfThreads for small rectangles to prevent False Sharing
@@ -577,7 +616,9 @@ void BlitSurfaceAlphaBlending_32bpp(const SDL_Surface *srcSurface, const SDL_Rec
 				const uint32_t resG = ((srcG * alpha) + (dstG * (0xFF - alpha))) >> 8;
 				const uint32_t resB = ((srcB * alpha) + (dstB * (0xFF - alpha))) >> 8;
 
+				const Uint32 before = dstPixel;
 				dstPixel = (resR << RSHIFT) | (resG << GSHIFT) | (resB << BSHIFT);
+				if (detail) media::Detail.blend(dstWrkRect.x + x, dstWrkRect.y + y, before, dstPixel, srcPixel);
 			}
 			srcIndex += srcSurface->w;
 			dstIndex += dstSurface->w;

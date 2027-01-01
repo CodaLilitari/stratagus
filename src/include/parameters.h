@@ -56,6 +56,7 @@ public:
 	std::string applicationName;
 	fs::path luaStartFilename;
 	fs::path luaEditorStartFilename;
+	fs::path mediaPack;
 	std::string luaScriptArguments;
 	std::string LocalPlayerName;        /// Name of local player
 	bool benchmark = false;             /// If true, run as fast as possible and report fps at the end of a game

@@ -45,6 +45,7 @@
 
 #include "movie.h"
 #include "display.h"
+#include "media_pack.h"
 
 #include "iolib.h"
 #include "network.h"
@@ -85,7 +86,7 @@ static bool OggGetNextPage(ogg_page &page, ogg_sync_state &sync, CFile &f)
 
 static bool OggInit(CFile &f, OggData &data)
 {
-	unsigned magic;
+	unsigned magic = 0;
 	f.read(&magic, sizeof(magic));
 	if (SDL_Swap32LE(magic) != 0x5367674F) { // "OggS" in ASCII
 		return false;
@@ -221,6 +222,35 @@ static void OggFree(OggData *data)
 	ogg_sync_clear(&data->sync);
 }
 
+// Open either video source, keeping the soundtrack on the original file.
+// Fullscreen and embedded playback share the same fallback and output format.
+static bool OpenVideo(CFile &file, OggData &data, sdl::TexturePtr &overlay, const std::string &filename)
+{
+	const auto open = [&](const std::string &path) {
+		if (file.open(path.c_str(), CL_OPEN_READ) == -1) {
+			return false;
+		}
+		if (OggInit(file, data) && data.video && data.tinfo.pixelformat == OC_PF_420) {
+			overlay.reset(SDL_CreateTexture(TheRenderer, SDL_PIXELFORMAT_YV12, SDL_TEXTUREACCESS_STREAMING,
+			                                data.tinfo.frame_width, data.tinfo.frame_height));
+			if (overlay) {
+				data.File = &file;
+				return true;
+			}
+		}
+		OggFree(&data);
+		data = {};
+		file.close();
+		return false;
+	};
+
+	const auto high = media::LocalPack.find(filename, media::Kind::Movies);
+	if (!high.empty() && open(high.string())) {
+		return true;
+	}
+	return open(filename);
+}
+
 // The decoded planes include the encoder's macroblock padding. Upload only
 // the visible rectangle, including the chroma offset for 4:2:0 video.
 static bool UploadTheora(OggData &data, SDL_Texture &overlay)
@@ -286,39 +316,18 @@ int PlayMovie(const std::string &name)
 	const std::string filename = LibraryFileName(name);
 
 	CFile f;
-	if (f.open(filename.c_str(), CL_OPEN_READ) == -1) {
-		ErrorPrint("Can't open file '%s'\n", name.c_str());
-		return 0;
-	}
-
 	OggData data{};
-	if (!OggInit(f, data) || !data.video) {
-		OggFree(&data);
-		f.close();
+	sdl::TexturePtr yuv_overlay;
+	if (!OpenVideo(f, data, yuv_overlay, filename)) {
+		ErrorPrint("Cannot play movie '%s'\n", name.c_str());
 		return -1;
 	}
 
-	data.File = &f;
 	const auto &info = data.tinfo;
 	const SDL_FRect rect = display::FitMovie(videoWidth, videoHeight, Video.VerticalPixelSize,
 	                                        info.frame_width, info.frame_height,
 	                                        Video.MovieAspect ? info.aspect_numerator : 1,
 	                                        Video.MovieAspect ? info.aspect_denominator : 1);
-
-	sdl::TexturePtr yuv_overlay{SDL_CreateTexture(TheRenderer,
-	                                               SDL_PIXELFORMAT_YV12,
-	                                               SDL_TEXTUREACCESS_STREAMING,
-	                                               data.tinfo.frame_width,
-	                                               data.tinfo.frame_height)};
-
-	if (yuv_overlay == nullptr) {
-		ErrorPrint("SDL_CreateTexture: %s\n", SDL_GetError());
-		ErrorPrint(
-			"SDL_CreateTexture: %dx%d\n", data.tinfo.frame_width, data.tinfo.frame_height);
-		OggFree(&data);
-		f.close();
-		return -1;
-	}
 
 	// Present the first frame before starting sound and the playback clock.
 	// Some backends compile the YUV pipeline on the first draw.
@@ -422,8 +431,10 @@ bool Movie::Load(const std::string &name, int w, int h)
 	const std::string filename = LibraryFileName(name);
 
 	f = std::make_unique<CFile>();
-	if (f->open(filename.c_str(), CL_OPEN_READ) == -1) {
-		ErrorPrint("Can't open file '%s'\n", name.c_str());
+	data = std::make_unique<OggData>();
+	if (!OpenVideo(*f, *data, yuv_overlay, filename)) {
+		data.reset();
+		ErrorPrint("Cannot open movie '%s'\n", name.c_str());
 		return false;
 	}
 
@@ -440,33 +451,11 @@ bool Movie::Load(const std::string &name, int w, int h)
 
 SDL_Surface *Movie::getSurface() const /* override */
 {
-	if (data == nullptr) {
-		data = std::make_unique<OggData>();
-		if (!OggInit(*f, *data) || !data->video) {
-			OggFree(data.get());
-			data.reset();
-			f->close();
-			ErrorPrint("Could not init OggData or not a video\n");
-			return mSurface;
-		}
-
-		data->File = f.get();
-		yuv_overlay.reset(SDL_CreateTexture(TheRenderer,
-		                                    SDL_PIXELFORMAT_YV12,
-		                                    SDL_TEXTUREACCESS_STREAMING,
-		                                    data->tinfo.frame_width,
-		                                    data->tinfo.frame_height));
-
-		if (yuv_overlay == nullptr) {
-			ErrorPrint("SDL_CreateYUVOverlay: %s\n", SDL_GetError());
-			ErrorPrint(
-				"SDL_CreateYUVOverlay: %dx%d\n", data->tinfo.frame_width, data->tinfo.frame_height);
-			OggFree(data.get());
-			data.reset();
-			f->close();
-			return mSurface;
-		}
-
+	if (!data) {
+		return mSurface;
+	}
+	if (!started) {
+		started = true;
 		start_time = SDL_GetTicks();
 		need_data = true;
 		TheoraProcessData(*data);

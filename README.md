@@ -25,6 +25,9 @@ See [building and choosing a renderer](doc/SDL3.md) for the native SDL3
 build, Direct3D 11 and 12, Vulkan, OpenGL and software rendering. This fork
 branch needs an out-of-tree build and your own extracted game data.
 
+For optional local texture, voice and movie conversion, see the
+[media pack guide](doc/LocalMedia.md).
+
 ### Downloading
 
 Stratagus is the engine, and players download a game built with it rather than

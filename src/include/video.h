@@ -170,7 +170,7 @@ public:
 	int getWidth() const override { return Width; }
 	int getHeight() const override { return Height; }
 
-	void setSurface(SDL_Surface *surface) { mSurface = surface; }
+	void setSurface(SDL_Surface *surface) { Detail.reset(); mSurface = surface; }
 
 	int GetGraphicWidth() const { return mSurface ? mSurface->w : 0; }
 	int GetGraphicHeight() const { return mSurface ? mSurface->h : 0; }
@@ -178,6 +178,8 @@ public:
 	int GetFrameCountPerRow() const { return mSurface ? mSurface->w / Width : 0; }
 
 private:
+	sdl::SurfacePtr Detail;
+	void Blit(SDL_Surface *source, const SDL_Rect &src, SDL_Surface *target, const SDL_Rect &dst) const;
 	void ExpandFor(const uint16_t numOfFramesToAdd);
 
 public:
@@ -442,6 +444,7 @@ extern void SetCallbacks(const EventCallback *callbacks);
 extern const EventCallback *GetCallbacks();
 
 /// Process all system events. Returns if the time for a frame is over
+extern void BeginDetailFrame();
 extern void WaitEventsOneFrame();
 
 /// Toggle full screen mode

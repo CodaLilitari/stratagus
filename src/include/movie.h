@@ -103,6 +103,7 @@ public:
 
 private:
 	std::unique_ptr<CFile> f;
+	mutable bool started = false;
 	mutable bool need_data = true;
 	mutable Uint64 start_time = 0;
 	mutable std::unique_ptr<OggData> data;

@@ -253,8 +253,8 @@ bool RenderWithShader(SDL_Renderer *renderer, SDL_Window *window, SDL_Texture *t
 	glUniform1i(glGetUniformLocation(program, "FrameDirection"), 1);
 	glUniform1i(glGetUniformLocation(program, "FrameCount"), static_cast<GLint>(FrameCounter));
 	glUniform2f(glGetUniformLocation(program, "OutputSize"), viewport.w, viewport.h);
-	glUniform2f(glGetUniformLocation(program, "TextureSize"), static_cast<float>(Video.Width), static_cast<float>(Video.Height));
-	glUniform2f(glGetUniformLocation(program, "InputSize"), static_cast<float>(Video.Width), static_cast<float>(Video.Height));
+	glUniform2f(glGetUniformLocation(program, "TextureSize"), static_cast<float>(texture->w), static_cast<float>(texture->h));
+	glUniform2f(glGetUniformLocation(program, "InputSize"), static_cast<float>(texture->w), static_cast<float>(texture->h));
 	// Write a deterministic top-left projection instead of borrowing the
 	// previous SDL draw's transformation matrices.
 	const GLfloat matrix[16] = {2.f / viewport.w, 0, 0, 0, 0, -2.f / viewport.h, 0, 0,

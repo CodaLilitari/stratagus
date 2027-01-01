@@ -286,6 +286,7 @@ set(stratagusmain_SRCS
 	src/stratagus/script_player.cpp
 	src/stratagus/selection.cpp
 	src/stratagus/stratagus.cpp
+	src/stratagus/media_pack.cpp
 	src/stratagus/title.cpp
 	src/stratagus/translate.cpp
 	src/stratagus/util.cpp
@@ -331,6 +332,7 @@ set(video_SRCS
 	src/video/cursor.cpp
 	src/video/font.cpp
 	src/video/graphic.cpp
+	src/video/media_detail.cpp
 	src/video/linedraw.cpp
 	src/video/animation.cpp
 	src/video/movie.cpp
@@ -548,6 +550,9 @@ set(stratagus_tests_SRCS
 	tests/stratagus/test_resource_cleanup.cpp
 	tests/stratagus/test_sdl3.cpp
 	tests/stratagus/test_display.cpp
+	tests/stratagus/test_media_pack.cpp
+	tests/stratagus/test_media_detail.cpp
+	tools/media_recipe.cpp
 	tests/stratagus/test_trigger.cpp
 	tests/stratagus/test_unitptr.cpp
 	tests/stratagus/test_util.cpp
@@ -1188,6 +1193,7 @@ if(BUILD_TESTING)
 	target_include_directories(doctest SYSTEM INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/third-party/doctest/doctest")
 
 	add_executable(stratagus_tests ${stratagus_tests_SRCS})
+	target_include_directories(stratagus_tests PRIVATE tools)
 	target_link_libraries(stratagus_tests PUBLIC stratagus_lib doctest)
 	stratagus_copy_sdl_runtime(stratagus_tests)
 	doctest_discover_tests(stratagus_tests)
@@ -1232,6 +1238,20 @@ if(BUILD_VENDORED_MEDIA_LIBS)
 endif()
 
 ########### next target ###############
+
+add_executable(stratagus-pack
+	tools/stratagus-pack.cpp
+	tools/media_recipe.cpp
+	src/stratagus/media_pack.cpp
+)
+target_link_libraries(stratagus-pack PRIVATE SDL3::SDL3 ${PNG_LIBRARY} ${ZLIB_LIBRARIES})
+if(WITH_OGGVORBIS AND OGGVORBIS_FOUND)
+	target_link_libraries(stratagus-pack PRIVATE ${OGG_LIBRARY})
+endif()
+stratagus_copy_sdl_runtime(stratagus-pack)
+if(BUILD_VENDORED_MEDIA_LIBS)
+	add_dependencies(stratagus-pack zlib png ogg)
+endif()
 
 set(png2stratagus_SRCS
 	tools/png2stratagus.cpp
@@ -1322,7 +1342,7 @@ endif()
 ########### install files ###############
 
 install(TARGETS stratagus DESTINATION ${GAMEDIR})
-install(TARGETS png2stratagus DESTINATION ${BINDIR})
+install(TARGETS png2stratagus stratagus-pack DESTINATION ${BINDIR})
 if (WIN32)
 	install(TARGETS midiplayer DESTINATION ${GAMEDIR})
 endif()

@@ -190,6 +190,7 @@ extern void beos_init(int argc, char **argv);
 #include "interface.h"
 #include "iolib.h"
 #include "map.h"
+#include "media_pack.h"
 #include "netconnect.h"
 #include "network.h"
 #include "online_service.h"
@@ -462,6 +463,7 @@ static void Usage()
 		"\t-g\t\tForce software rendering (implies no shaders)\n"
 		"\t-R driver\tSelect SDL renderer (e.g. auto, direct3d11, direct3d12, vulkan, opengl, software)\n"
 		"\t-G \"options\"\tGame options (passed to game scripts)\n"
+		"\t-H dir|off\tLocal media pack directory (default packs/hd-v1 under the user directory)\n"
 		"\t-h\t\tHelp shows this page\n"
 		"\t-i\t\tEnables unit info dumping into log (for debugging)\n"
 		"\t-I addr\t\tNetwork address to use\n"
@@ -561,7 +563,7 @@ void ParseCommandLine(int argc, char **argv, Parameters &parameters)
 	}
 
 	for (;;) {
-		switch (getopt(argc, argv, "abc:d:D:eE:FgG:hiI:lN:oOP:prR:s:S:u:v:W?-")) {
+		switch (getopt(argc, argv, "abc:d:D:eE:FgG:H:hiI:lN:oOP:prR:s:S:u:v:W?-")) {
 			case 'a':
 				EnableAssert = true;
 				continue;
@@ -602,6 +604,9 @@ void ParseCommandLine(int argc, char **argv, Parameters &parameters)
 				SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,
 				                        SDL_strcmp(optarg, "auto") == 0 ? "" : optarg,
 				                        SDL_HINT_OVERRIDE);
+				continue;
+			case 'H':
+				parameters.mediaPack = fs::u8path(optarg);
 				continue;
 			case 'G':
 				parameters.luaScriptArguments = optarg;
@@ -752,6 +757,20 @@ try {
 	InitSyncRand();
 
 	fs::create_directories(parameters.GetUserDirectory());
+
+	// Game data stays read-only. The game selects which media groups to
+	// enable while reading preferences, before it loads its artwork.
+	if (parameters.mediaPack != "off") {
+		const auto folder = parameters.mediaPack.empty()
+		                      ? parameters.GetUserDirectory() / "packs" / "hd-v1" : parameters.mediaPack;
+		try {
+			if (!parameters.mediaPack.empty() || fs::exists(folder / media::IndexFile)) {
+				media::LocalPack.open(StratagusLibPath, folder);
+			}
+		} catch (const std::exception &error) {
+			ErrorPrint("Cannot open local media pack: %s. Using original files.\n", error.what());
+		}
+	}
 
 	// Init Lua and register lua functions!
 	InitLua();

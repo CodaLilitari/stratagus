@@ -35,6 +35,8 @@
 ----------------------------------------------------------------------------*/
 #include "video.h"
 #include "graphic_surface.h"
+#include "media_detail.h"
+#include "media_pack.h"
 
 #include "intern_video.h"
 #include "iolib.h"
@@ -74,6 +76,13 @@ static void WarnInvalidGraphicFrame(const CGraphic &graphic, unsigned frame, boo
 --  Functions
 ----------------------------------------------------------------------------*/
 
+void CGraphic::Blit(SDL_Surface *source, const SDL_Rect &src, SDL_Surface *target, const SDL_Rect &dst) const
+{
+	if (SDL_BlitSurface(source, &src, target, &dst) && media::Detail.watches(target)) {
+		media::Detail.record(*source, Detail.get(), src, dst, Width, Height, source == SurfaceFlip);
+	}
+}
+
 /**
 **  Video draw the graphic clipped.
 **
@@ -111,7 +120,7 @@ void CGraphic::DrawSub(int gx, int gy, int w, int h, int x, int y,
 	SDL_Rect srect = {Sint16(gx), Sint16(gy), Uint16(w), Uint16(h)};
 	SDL_Rect drect = {Sint16(x), Sint16(y), 0, 0};
 
-	SDL_BlitSurface(mSurface, &srect, surface, &drect);
+	Blit(mSurface, srect, surface, drect);
 }
 
 /**
@@ -180,7 +189,7 @@ void CGraphic::DrawSubClip(int gx, int gy, int w, int h, int x, int y,
 
 	SDL_Rect srect = {Sint16(gx), Sint16(gy), Uint16(w), Uint16(h)};
 	SDL_Rect drect = {Sint16(x), Sint16(y), 0, 0};
-	SDL_BlitSurface(mSurface, &srect, surface, &drect);
+	Blit(mSurface, srect, surface, drect);
 }
 
 /**
@@ -360,7 +369,7 @@ void CGraphic::DrawFrameX(unsigned frame, int x, int y,
 	SDL_Rect srect = {frameFlip_map[frame].x, frameFlip_map[frame].y, Uint16(Width), Uint16(Height)};
 	SDL_Rect drect = {Sint16(x), Sint16(y), 0, 0};
 
-	SDL_BlitSurface(SurfaceFlip, &srect, surface, &drect);
+	Blit(SurfaceFlip, srect, surface, drect);
 }
 
 /**
@@ -388,7 +397,7 @@ void CGraphic::DrawFrameClipX(unsigned frame, int x, int y,
 
 	SDL_Rect drect = {Sint16(x), Sint16(y), 0, 0};
 
-	SDL_BlitSurface(SurfaceFlip, &srect, surface, &drect);
+	Blit(SurfaceFlip, srect, surface, drect);
 }
 
 void CGraphic::DrawFrameTransX(unsigned frame, int x, int y, int alpha,
@@ -404,7 +413,7 @@ void CGraphic::DrawFrameTransX(unsigned frame, int x, int y, int alpha,
 	SDL_GetSurfaceAlphaMod(SurfaceFlip, &oldalpha);
 
 	SDL_SetSurfaceAlphaMod(SurfaceFlip, alpha);
-	SDL_BlitSurface(SurfaceFlip, &srect, surface, &drect);
+	Blit(SurfaceFlip, srect, surface, drect);
 	SDL_SetSurfaceAlphaMod(SurfaceFlip, oldalpha);
 }
 
@@ -428,7 +437,7 @@ void CGraphic::DrawFrameClipTransX(unsigned frame, int x, int y, int alpha,
 	SDL_GetSurfaceAlphaMod(SurfaceFlip, &oldalpha);
 
 	SDL_SetSurfaceAlphaMod(SurfaceFlip, alpha);
-	SDL_BlitSurface(SurfaceFlip, &srect, surface, &drect);
+	Blit(SurfaceFlip, srect, surface, drect);
 	SDL_SetSurfaceAlphaMod(SurfaceFlip, oldalpha);
 }
 
@@ -703,6 +712,21 @@ void CGraphic::Load(bool grayscale)
 	OriginWidth = mSurface->w;
 	OriginHeight = mSurface->h;
 
+	Detail.reset();
+	if (mSurface->format == SDL_PIXELFORMAT_INDEX8 && media::LocalPack.enabled(media::Kind::Textures)) {
+		const auto high = media::LocalPack.find(name, media::Kind::Textures);
+		if (!high.empty()) {
+			sdl::SurfacePtr image{IMG_Load(high.u8string().c_str())};
+			if (image && image->format == SDL_PIXELFORMAT_INDEX8
+			    && image->w == 2 * mSurface->w && image->h == 2 * mSurface->h) {
+				Detail = std::move(image);
+			} else {
+				ErrorPrint("Local art for '%s' must be an indexed 2x sheet. Using original.\n", name.u8string().c_str());
+			}
+		}
+	}
+
+
 	if (SDL_BYTESPERPIXEL(mSurface->format) == 1) {
 		VideoPaletteListAdd(mSurface);
 	}
@@ -822,6 +846,7 @@ void CGraphic::Resize(int w, int h)
 	const int originWidth = GetGraphicWidth();
 	const int originHeight = GetGraphicHeight();
 
+	Detail.reset();
 	Resized = true;
 	Uint32 ckey;
 	bool useckey = SDL_GetSurfaceColorKey(mSurface, &ckey);
@@ -965,6 +990,7 @@ void CGraphic::SetOriginalSize()
 */
 void CGraphic::AppendFrames(const sequence_of_images &frames)
 {
+	Detail.reset();
 	Assert(!Resized); /// We can't add frames into a resized graphic set
 
 	uint16_t currFrame = this->NumFrames;
@@ -1079,6 +1105,7 @@ void CGraphic::SetPaletteColor(int idx, int r, int g, int b) {
 
 void CGraphic::OverlayGraphic(CGraphic *other, bool mask)
 {
+	Detail.reset();
 	this->Load();
 	other->Load();
 	if (!mSurface) {
@@ -1252,6 +1279,7 @@ static void shearSurface(SDL_Surface *surface, int xOffset, int yOffset, const s
 */
 void CGraphic::MakeShadow(PixelPos offset)
 {
+	Detail.reset();
 	VideoPaletteListRemove(mSurface);
 	applyAlphaGrayscaleToSurface(&mSurface, 80);
 	if (SurfaceFlip) {
