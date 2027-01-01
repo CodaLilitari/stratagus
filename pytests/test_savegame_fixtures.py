@@ -212,9 +212,9 @@ def test_attached_savegame_loads_and_runs_without_crashing(
     driver_name = "savegame_results_driver.lua" if case.results_menu else "savegame_driver.lua"
     driver = repo_root / "pytests" / "lua" / driver_name
     command = [
-        stratagus_bin,
+        str(Path(stratagus_bin).resolve()),
         "-d",
-        str(data_dir),
+        str(data_dir.resolve()),
         "-u",
         str(user_dir),
         "-W",
@@ -229,23 +229,36 @@ def test_attached_savegame_loads_and_runs_without_crashing(
     ]
 
     env = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "STRATAGUS_UNBUFFERED_STDIO": "1"}
+    # Windows builds may redirect stdout/stderr before parsing -u. Give each
+    # fixture a private profile and inspect those files as well as the pipes.
+    if os.name == "nt":
+        env.update(USERPROFILE=str(tmp_path), APPDATA=str(tmp_path))
     with stdout.open("wb") as out, stderr.open("wb") as err:
-        proc = subprocess.Popen(command, cwd=repo_root, env=env, stdout=out, stderr=err)
+        proc = subprocess.Popen(command, cwd=tmp_path, env=env, stdout=out, stderr=err)
         deadline = time.monotonic() + case.run_seconds
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 break
             time.sleep(0.25)
-        if proc.poll() is None:
+        stopped_by_test = proc.poll() is None
+        if stopped_by_test:
             proc.kill()
             proc.wait(timeout=5)
 
     combined = f"{case.issue}: {case.symptom}\n--- stdout ---\n{_read(stdout)}\n--- stderr ---\n{_read(stderr)}"
+    if os.name == "nt":
+        for name in ("stdout.txt", "stderr.txt"):
+            for log in tmp_path.rglob(name):
+                combined += f"\n--- {name} ---\n{_read(log)}"
     _assert_no_failure_markers(combined)
     if case.expected_failure and case.expected_failure in combined:
         pytest.xfail(f"{case.issue}: {case.expected_failure}")
+    assert "PYTEST_SAVEGAME_START" in combined, combined
     if case.results_menu:
         assert "PYTEST_SAVEGAME_RESULTS_START" in combined, combined
     if case.expected_marker:
         assert case.expected_marker in combined, combined
-    assert proc.returncode in (0, -9), combined
+    # Python terminates a Windows process with 1, not the POSIX SIGKILL
+    # status. Never accept a spontaneous exit with either code.
+    killed_status = 1 if os.name == "nt" else -9
+    assert proc.returncode == 0 or (stopped_by_test and proc.returncode == killed_status), combined

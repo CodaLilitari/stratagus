@@ -737,6 +737,12 @@ try {
 #ifdef REDIRECT_OUTPUT
 		RedirectOutput();
 #endif
+		// freopen resets the buffering mode. Configure the final streams so
+		// even a test that stops the game mid-session can read its markers.
+		if (std::getenv("STRATAGUS_UNBUFFERED_STDIO")) {
+			setvbuf(stdout, nullptr, _IONBF, 0);
+			setvbuf(stderr, nullptr, _IONBF, 0);
+		}
 
 	if (argc > 0) {
 		parameters.applicationName = argv[0];
