@@ -465,6 +465,12 @@ static int CclUnit(lua_State *l)
 		} else if (value == "attacked") {
 			// FIXME : unsigned long should be better handled
 			unit->Attacked = LuaToNumber(l, 2, j + 1);
+		} else if (value == "under-attack") {
+			const int remaining = LuaToNumber(l, 2, j + 1);
+			if (remaining < 0) {
+				LuaError(l, "Invalid under-attack countdown: %d", remaining);
+			}
+			unit->UnderAttack = remaining;
 		} else if (value == "auto-repair") {
 			unit->AutoRepair = 1;
 			--j;
