@@ -40,6 +40,7 @@
 #include "animation.h"
 #include "commands.h"
 #include "construct.h"
+#include "game.h"
 #include "interface.h"
 #include "map.h"
 #include "netconnect.h"
@@ -416,6 +417,13 @@ static int CclUnit(lua_State *l)
 			lua_rawgeti(l, 2, j + 1);
 			if (!lua_istable(l, -1) || lua_rawlen(l, -1) != 4) {
 				LuaError(l, "incorrect argument");
+			}
+			// PlaceUnits rebuilds sight recursively from each host once all
+			// occupants have been loaded. Marking it here too leaves a second
+			// sight contribution after the last worker or passenger exits.
+			if (SaveGameLoading) {
+				lua_pop(l, 1);
+				continue;
 			}
 			Vec2i pos;
 			int w;
