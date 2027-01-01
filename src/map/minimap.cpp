@@ -133,15 +133,14 @@ void CMinimap::Create()
 	}
 
 	// Palette updated from UpdateMinimapTerrain()
-	SDL_PixelFormat *f    = Map.TileGraphic->getSurface()->format;
-	MinimapTerrainSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, W, H, f->BitsPerPixel, f->Rmask, f->Gmask, f->Bmask, f->Amask);
-	MinimapSurface 		  = SDL_CreateRGBSurface(SDL_SWSURFACE, W, H, 32, RMASK, GMASK, BMASK, 0);
-	MinimapFogSurface 	  = SDL_CreateRGBSurface(SDL_SWSURFACE, W, H, 32, RMASK, GMASK, BMASK, AMASK);
+	MinimapTerrainSurface = sdl::WithPalette(SDL_CreateSurface(W, H, Map.TileGraphic->getSurface()->format));
+	MinimapSurface 		  = SDL_CreateSurface(W, H, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, 0));
+	MinimapFogSurface 	  = SDL_CreateSurface(W, H, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK));
 
     SDL_SetSurfaceBlendMode(MinimapFogSurface, SDL_BLENDMODE_BLEND);
 
 	const uint32_t fogColorSolid = FogOfWar->GetFogColorSDL() | (uint32_t(0xFF) << ASHIFT);
-	SDL_FillRect(MinimapFogSurface, nullptr, fogColorSolid);
+	SDL_FillSurfaceRect(MinimapFogSurface, nullptr, fogColorSolid);
 
 	UpdateTerrain();
 
@@ -172,11 +171,11 @@ void CMinimap::UpdateTerrain()
 	if (!scaley) {
 		scaley = 1;
 	}
-	const int bpp = Map.TileGraphic->getSurface()->format->BytesPerPixel;
+	const int bpp = SDL_BYTESPERPIXEL(Map.TileGraphic->getSurface()->format);
 
 	if (bpp == 1) {
-		SDL_SetPaletteColors(MinimapTerrainSurface->format->palette,
-		                     Map.TileGraphic->getSurface()->format->palette->colors,
+		SDL_SetPaletteColors(SDL_GetSurfacePalette(MinimapTerrainSurface),
+		                     SDL_GetSurfacePalette(Map.TileGraphic->getSurface())->colors,
 		                     0,
 		                     256);
 	}
@@ -250,7 +249,7 @@ void CMinimap::UpdateXY(const Vec2i &pos)
 	}
 
 	const int tilepitch = Map.TileGraphic->getSurface()->w / PixelTileSize.x;
-	const int bpp = Map.TileGraphic->getSurface()->format->BytesPerPixel;
+	const int bpp = SDL_BYTESPERPIXEL(Map.TileGraphic->getSurface()->format);
 
 	//
 	//  Pixel 7,6 7,14, 15,6 15,14 are taken for the minimap picture.
@@ -348,8 +347,8 @@ static void DrawUnitOn(const CUnit &unit, int red_phase)
 	}
 	int bpp = 0;
 	SDL_Color c;
-	bpp = MinimapSurface->format->BytesPerPixel;
-	SDL_GetRGB(color, TheScreen->format, &c.r, &c.g, &c.b);
+	bpp = SDL_BYTESPERPIXEL(MinimapSurface->format);
+	SDL_GetRGB(color, SDL_GetPixelFormatDetails(TheScreen->format), SDL_GetSurfacePalette(TheScreen), &c.r, &c.g, &c.b);
 	while (w-- >= 0) {
 		int h = h0;
 		while (h-- >= 0) {
@@ -377,7 +376,7 @@ void CMinimap::Update()
 
 	// Clear Minimap background if not transparent
 	if (!Transparent) {
-		SDL_FillRect(MinimapSurface, nullptr, SDL_MapRGB(MinimapSurface->format, 0, 0, 0));
+		SDL_FillSurfaceRect(MinimapSurface, nullptr, SDL_MapSurfaceRGB(MinimapSurface, 0, 0, 0));
 	}
 
 	//
@@ -485,16 +484,16 @@ void CMinimap::Destroy()
 {
 	if (MinimapTerrainSurface) {
 		VideoPaletteListRemove(MinimapTerrainSurface);
-		SDL_FreeSurface(MinimapTerrainSurface);
+		SDL_DestroySurface(MinimapTerrainSurface);
 		MinimapTerrainSurface = nullptr;
 	}
 	if (MinimapSurface) {
 		VideoPaletteListRemove(MinimapSurface);
-		SDL_FreeSurface(MinimapSurface);
+		SDL_DestroySurface(MinimapSurface);
 		MinimapSurface = nullptr;
 	}
-	if (MinimapFogSurface && MinimapFogSurface->format != nullptr) {
-		SDL_FreeSurface(MinimapFogSurface);
+	if (MinimapFogSurface && MinimapFogSurface->format != SDL_PIXELFORMAT_UNKNOWN) {
+		SDL_DestroySurface(MinimapFogSurface);
 		MinimapFogSurface = nullptr;
 	}
 	Minimap2MapX.clear();

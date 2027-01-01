@@ -178,7 +178,7 @@ static void VideoDrawChar(const CGraphic &g,
 {
 	SDL_Rect srect = {Sint16(gx), Sint16(gy), Uint16(w), Uint16(h)};
 	SDL_Rect drect = {Sint16(x), Sint16(y), 0, 0};
-	SDL_SetPaletteColors(g.getSurface()->format->palette, fc.Colors.data(), 0, fc.Colors.size());
+	SDL_SetPaletteColors(SDL_GetSurfacePalette(g.getSurface()), fc.Colors.data(), 0, fc.Colors.size());
 	SDL_BlitSurface(g.getSurface(), &srect, TheScreen, &drect);
 }
 
@@ -493,8 +493,8 @@ int convertSDLKeyCharacterToGuichanKey(int key)
 		using gcn::SDLInput::convertSDLEventToGuichanKeyValue; // Might be static public
 	} input;
 	SDL_Event event{};
-	event.type = SDL_KEYDOWN;
-	event.key.keysym.sym = (SDL_Keycode) key;
+	event.type = SDL_EVENT_KEY_DOWN;
+	event.key.key = (SDL_Keycode) key;
 	auto ret = input.convertSDLEventToGuichanKeyValue(event);
 	return ret.getValue() == -1 ? key : ret.getValue();
 }
@@ -829,7 +829,7 @@ void CFont::MeasureWidths()
 	                         + G->getSurface()->pitch * G->GetGraphicHeight(); // last surface pointer + 1
 
 	SDL_LockSurface(G->getSurface());
-	SDL_GetColorKey(G->getSurface(), &ckey);
+	SDL_GetSurfaceColorKey(G->getSurface(), &ckey);
 	for (int y = 1; y < maxy; ++y) {
 		const unsigned char *sp = (const unsigned char *) G->getSurface()->pixels
 		                        + (y / ipr) * G->getSurface()->pitch * G->Height

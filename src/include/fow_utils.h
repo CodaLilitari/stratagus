@@ -30,7 +30,7 @@
 #ifndef __FOW_UTILS_H__
 #define __FOW_UTILS_H__
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <cstdint>
 #include <vector>
 

@@ -38,7 +38,7 @@
 #include "video.h"
 #include "iolib.h"
 
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 
 /*----------------------------------------------------------------------------
 --  Variables
@@ -73,8 +73,7 @@ void SaveMapPNG(const char *name)
 	const size_t imageWidth = Map.Info.MapWidth * PixelTileSize.x;
 	const size_t imageHeight = Map.Info.MapHeight * PixelTileSize.y;
 
-	SDL_Surface *mapImage = SDL_CreateRGBSurface(SDL_SWSURFACE,
-		imageWidth, imageHeight, 32, RMASK, GMASK, BMASK, 0);
+	SDL_Surface *mapImage = SDL_CreateSurface(imageWidth, imageHeight, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, 0));
 
 	for (int i = 0; i < Map.Info.MapHeight; ++i) {
 		for (int j = 0; j < Map.Info.MapWidth; ++j) {
@@ -93,7 +92,7 @@ void SaveMapPNG(const char *name)
 	}
 
 	IMG_SavePNG(mapImage, name);
-	SDL_FreeSurface(mapImage);
+	SDL_DestroySurface(mapImage);
 	fclose(fp);
 }
 

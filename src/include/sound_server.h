@@ -54,7 +54,7 @@ extern int SetChannelVolume(int channel, int volume);
 /// Set the channel stereo
 extern void SetChannelStereo(int channel, int stereo);
 /// Get the sample playing on a channel
-extern Mix_Chunk *GetChannelSample(int channel);
+extern SoundSample *GetChannelSample(int channel);
 /// Stop a channel
 extern void StopChannel(int channel);
 /// Stop all channels
@@ -63,15 +63,15 @@ extern void StopAllChannels();
 /// Check if this unit plays some sound
 extern bool UnitSoundIsPlaying(const Origin &origin);
 /// Check, if this sample is already playing
-extern bool SampleIsPlaying(Mix_Chunk *sample);
+extern bool SampleIsPlaying(SoundSample *sample);
 /// Load music
-extern Mix_Music *LoadMusic(const std::string &name);
+extern MIX_Audio *LoadMusic(const std::string &name);
 /// Load a sample
-extern sdl2::ChunkPtr LoadSample(const std::string &name);
+extern sdl::ChunkPtr LoadSample(const std::string &name);
 /// Play a sample
-extern int PlaySample(Mix_Chunk *sample, Origin *origin = nullptr);
+extern int PlaySample(SoundSample *sample, Origin *origin = nullptr);
 /// Play a sample, registering a "finished" callback
-extern int PlaySample(Mix_Chunk *sample, void (*callback)(int channel));
+extern int PlaySample(SoundSample *sample, void (*callback)(int channel));
 
 /// Set effects volume
 extern void SetEffectsVolume(int volume);
@@ -82,8 +82,6 @@ extern void SetEffectsEnabled(bool enabled);
 /// Check if effects are enabled
 extern bool IsEffectsEnabled();
 
-/// Set the music finished callback
-void SetMusicFinishedCallback(void (*callback)());
 /// Play a music file
 extern int PlayMusic(const std::string &file);
 /// Stop music playing
@@ -106,8 +104,9 @@ extern bool InitSound();
 ///  Cleanup sound.
 extern void QuitSound();
 
-extern uint32_t SDL_SOUND_FINISHED;
-extern void HandleSoundEvent(SDL_Event &event);
+/// Dispatch completed audio listeners on the main event loop.
+void DispatchSoundCallbacks();
+void DispatchMusicFinished();
 
 //@}
 

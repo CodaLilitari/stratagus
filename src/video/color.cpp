@@ -34,7 +34,7 @@
 #include "script.h"
 #include "stratagus.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 CColor::operator SDL_Color() const
 {
@@ -46,7 +46,7 @@ extern SDL_Surface *TheScreen;
 
 CColor::operator IntColor() const
 {
-	return SDL_MapRGB(TheScreen->format, R, G, B);
+	return SDL_MapSurfaceRGB(TheScreen, R, G, B);
 }
 
 void CColor::Parse(lua_State *l, const int offset)

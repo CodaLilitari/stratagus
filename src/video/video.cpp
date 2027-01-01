@@ -92,8 +92,8 @@
 #include "ui.h"
 #include "widgets.h"
 
-#include <SDL.h>
-#include <SDL_image.h>
+#include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
 #include <memory>
 #include <vector>
 
@@ -259,7 +259,25 @@ void CVideo::ClearScreen()
 */
 bool CVideo::ResizeScreen(int w, int h)
 {
-	if (!(SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP)
+	if (w <= 0 || h <= 0) {
+		return SDL_SetError("Invalid screen dimensions");
+	}
+	// Allocate both resources before retiring an existing display.
+	const SDL_PixelFormat format = SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, 0);
+	sdl::SurfacePtr screen(SDL_CreateSurface(w, h, format));
+	if (!screen) {
+		return false;
+	}
+	sdl::TexturePtr texture(SDL_CreateTexture(TheRenderer, format, SDL_TEXTUREACCESS_STREAMING, w, h));
+	if (!texture
+	    || !SDL_SetTextureScaleMode(texture.get(), ScaleQuality == "linear" ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST)
+	    || !SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE)
+	    || !SDL_SetRenderLogicalPresentation(TheRenderer, w, static_cast<int>(h * VerticalPixelSize),
+	                                         SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+		return false;
+	}
+
+	if (TheWindow && !(SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN)
 		&& Width == WindowWidth
 		&& Height == WindowHeight) {
 		// if initially window was the same size as res, keep it that way, unless we've resized
@@ -274,33 +292,23 @@ bool CVideo::ResizeScreen(int w, int h)
 	Width = w;
 	Height = h;
 
-	SDL_RenderSetLogicalSize(TheRenderer, w, h * VerticalPixelSize);
-
-	// new surface
 	if (TheScreen) {
-		SDL_FreeSurface(TheScreen);
+		SDL_DestroySurface(TheScreen);
 	}
-	TheScreen = SDL_CreateRGBSurface(0, w, h, 32,
-									 RMASK,
-									 GMASK,
-									 BMASK,
-									 0); // AMASK);
-	Assert(SDL_MUSTLOCK(TheScreen) == 0);
+	TheScreen = screen.release();
+	// The line drawer dispatches on storage size. XRGB8888 has 24 color
+	// bits, but each pixel still occupies a full 32-bit word.
+	Depth = 8 * SDL_BYTESPERPIXEL(TheScreen->format);
+	if (TheTexture) {
+		SDL_DestroyTexture(TheTexture);
+	}
+	TheTexture = texture.release();
 
 	if (Gui) {
 		if (auto graphics = dynamic_cast<gcn::SDLGraphics *>(Gui->getGraphics())) {
 			graphics->setTarget(TheScreen);
 		}
 	}
-
-	// new texture
-	if (TheTexture) {
-		SDL_DestroyTexture(TheTexture);
-	}
-	TheTexture = SDL_CreateTexture(TheRenderer,
-	                               SDL_PIXELFORMAT_ARGB8888,
-	                               SDL_TEXTUREACCESS_STREAMING,
-	                               w, h);
 
 	SetClipping(0, 0, w - 1, h - 1);
 
@@ -313,17 +321,6 @@ bool CVideo::ResizeScreen(int w, int h)
 unsigned long GetTicks()
 {
 	return SDL_GetTicks();
-}
-
-void InitImageLoaders()
-{
-	// just activate everything we can by setting all bits
-	IMG_Init(std::numeric_limits<unsigned int>::max());
-}
-
-void DeInitImageLoaders()
-{
-	IMG_Quit();
 }
 
 /**
@@ -354,6 +351,9 @@ static int CclSetVideoScaleQuality(lua_State *l)
 	const std::string_view mode = LuaToString(l, 1);
 	if (mode == "nearest" || mode == "linear") {
 		Video.ScaleQuality = std::string(mode);
+		if (TheTexture) {
+			SDL_SetTextureScaleMode(TheTexture, mode == "linear" ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+		}
 	} else {
 		ErrorPrint("Invalid video scale quality: %s (expected \"nearest\" or \"linear\")\n",
 		           std::string(mode).c_str());
@@ -448,7 +448,7 @@ void BlitSurfaceAlphaBlending_32bpp(const SDL_Surface *srcSurface, const SDL_Rec
 */
 void VideoPaletteListAdd(SDL_Surface *surface)
 {
-	if (surface == nullptr || surface->format == nullptr || surface->format->BytesPerPixel != 1) {
+	if (surface == nullptr || surface->format == SDL_PIXELFORMAT_UNKNOWN || SDL_BYTESPERPIXEL(surface->format) != 1) {
 		return;
 	}
 	CColorCycling &colorCycling = CColorCycling::GetInstance();
@@ -502,7 +502,7 @@ void SetColorCycleAll(bool value)
 */
 void ColorCycleSurface(SDL_Surface &surface)
 {
-	SDL_Color *palcolors = surface.format->palette->colors;
+	SDL_Color *palcolors = SDL_GetSurfacePalette(&surface)->colors;
 	SDL_Color colors[256];
 	CColorCycling &colorCycling = CColorCycling::GetInstance();
 
@@ -511,7 +511,7 @@ void ColorCycleSurface(SDL_Surface &surface)
 		memcpy(colors + range.begin, palcolors + range.begin + 1, (range.end - range.begin) * sizeof(SDL_Color));
 		colors[range.end] = palcolors[range.begin];
 	}
-	SDL_SetPaletteColors(surface.format->palette, colors, 0, 256);
+	SDL_SetPaletteColors(SDL_GetSurfacePalette(&surface), colors, 0, 256);
 }
 
 /**
@@ -521,7 +521,7 @@ void ColorCycleSurface(SDL_Surface &surface)
 static void ColorCycleSurface_Reverse(SDL_Surface &surface, unsigned int count)
 {
 	for (unsigned int i = 0; i != count; ++i) {
-		SDL_Color *palcolors = surface.format->palette->colors;
+		SDL_Color *palcolors = SDL_GetSurfacePalette(&surface)->colors;
 		SDL_Color colors[256];
 		CColorCycling &colorCycling = CColorCycling::GetInstance();
 
@@ -530,7 +530,7 @@ static void ColorCycleSurface_Reverse(SDL_Surface &surface, unsigned int count)
 			memcpy(colors + range.begin + 1, palcolors + range.begin, (range.end - range.begin) * sizeof(SDL_Color));
 			colors[range.begin] = palcolors[range.end];
 		}
-		SDL_SetPaletteColors(surface.format->palette, colors, 0, 256);
+		SDL_SetPaletteColors(SDL_GetSurfacePalette(&surface), colors, 0, 256);
 	}
 }
 
@@ -550,7 +550,7 @@ void ColorCycle()
 		for (SDL_Surface *surface : colorCycling.PaletteList) {
 			ColorCycleSurface(*surface);
 		}
-	} else if (Map.TileGraphic->getSurface()->format->BytesPerPixel == 1) {
+	} else if (SDL_BYTESPERPIXEL(Map.TileGraphic->getSurface()->format) == 1) {
 		++colorCycling.cycleCount;
 		ColorCycleSurface(*Map.TileGraphic->getSurface());
 	}
@@ -563,7 +563,7 @@ void RestoreColorCyclingSurface()
 		for (SDL_Surface *surface : colorCycling.PaletteList) {
 			ColorCycleSurface_Reverse(*surface, colorCycling.cycleCount);
 		}
-	} else if (Map.TileGraphic->getSurface()->format->BytesPerPixel == 1) {
+	} else if (SDL_BYTESPERPIXEL(Map.TileGraphic->getSurface()->format) == 1) {
 		ColorCycleSurface_Reverse(*Map.TileGraphic->getSurface(), colorCycling.cycleCount);
 	}
 	colorCycling.cycleCount = 0;

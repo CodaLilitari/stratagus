@@ -620,7 +620,7 @@ static bool CommandKey(int key)
 	if (ptr) {
 		key = ((int)'0') + ptr - UiGroupKeys.c_str();
 		if (key > '9') {
-			key = SDLK_BACKQUOTE;
+			key = SDLK_GRAVE;
 		}
 	}
 
@@ -633,7 +633,7 @@ static bool CommandKey(int key)
 
 		// Unselect everything
 		case SDLK_CARET:
-		case SDLK_BACKQUOTE:
+		case SDLK_GRAVE:
 			// UiUnselectAll();
 			break;
 

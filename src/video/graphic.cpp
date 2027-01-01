@@ -34,6 +34,7 @@
 --  Includes
 ----------------------------------------------------------------------------*/
 #include "video.h"
+#include "graphic_surface.h"
 
 #include "intern_video.h"
 #include "iolib.h"
@@ -41,7 +42,7 @@
 #include "stratagus.h"
 #include "ui.h"
 
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 #include <map>
 #include <set>
 #include <string>
@@ -132,7 +133,7 @@ void CGraphic::DrawSubCustomMod(int gx, int gy, int w, int h, int x, int y,
 								SDL_Surface *surface /*= TheScreen*/) const
 {
 	Assert(surface);
-	Assert(surface->format->BitsPerPixel == 32);
+	Assert(SDL_BYTESPERPIXEL(surface->format) == sizeof(uint32_t));
 
 
 	size_t srcOffset = mSurface->w * gy + gx;
@@ -633,8 +634,8 @@ void CGraphic::GenFramesMap()
 static void ApplyGrayScale(SDL_Surface *Surface, int Width, int Height)
 {
 	SDL_LockSurface(Surface);
-	const SDL_PixelFormat *f = Surface->format;
-	const int bpp = Surface->format->BytesPerPixel;
+	const SDL_PixelFormatDetails *f = SDL_GetPixelFormatDetails(Surface->format);
+	const int bpp = SDL_BYTESPERPIXEL(Surface->format);
 	const double redGray = 0.21;
 	const double greenGray = 0.72;
 	const double blueGray = 0.07;
@@ -642,10 +643,11 @@ static void ApplyGrayScale(SDL_Surface *Surface, int Width, int Height)
 	switch (bpp) {
 		case 1: {
 			SDL_Color colors[256];
-			SDL_Palette &pal = *Surface->format->palette;
+			SDL_Palette &pal = *SDL_GetSurfacePalette(Surface);
 			for (int i = 0; i < 256; ++i) {
 				const int gray = redGray * pal.colors[i].r + greenGray * pal.colors[i].g + blueGray * pal.colors[i].b;
 				colors[i].r = colors[i].g = colors[i].b = gray;
+				colors[i].a = pal.colors[i].a;
 			}
 			SDL_SetPaletteColors(&pal, &colors[0], 0, 256);
 			break;
@@ -691,9 +693,9 @@ void CGraphic::Load(bool grayscale)
 		ErrorPrint("Can't load the graphic '%s'\n", File.u8string().c_str());
 		ExitFatal(-1);
 	}
-	mSurface = IMG_Load_RW(CFile::to_SDL_RWops(std::move(fp)), 1);
+	mSurface = IMG_Load_IO(CFile::toSDLStream(std::move(fp)), 1);
 	if (mSurface == nullptr) {
-		ErrorPrint("Couldn't load file '%s': %s", name.u8string().c_str(), IMG_GetError());
+		ErrorPrint("Couldn't load file '%s': %s", name.u8string().c_str(), SDL_GetError());
 		ErrorPrint("Can't load the graphic '%s'\n", File.u8string().c_str());
 		ExitFatal(-1);
 	}
@@ -701,7 +703,7 @@ void CGraphic::Load(bool grayscale)
 	OriginWidth = mSurface->w;
 	OriginHeight = mSurface->h;
 
-	if (mSurface->format->BytesPerPixel == 1) {
+	if (SDL_BYTESPERPIXEL(mSurface->format) == 1) {
 		VideoPaletteListAdd(mSurface);
 	}
 
@@ -748,11 +750,11 @@ static void FreeSurface(SDL_Surface **surface)
 
 	unsigned char *pixels = nullptr;
 
-	if ((*surface)->flags & SDL_PREALLOC) {
+	if ((*surface)->flags & SDL_SURFACE_PREALLOCATED) {
 		pixels = (unsigned char *)(*surface)->pixels;
 	}
 
-	SDL_FreeSurface(*surface);
+	SDL_DestroySurface(*surface);
 	delete[] pixels;
 	*surface = nullptr;
 }
@@ -775,46 +777,17 @@ void CGraphic::Flip()
 		return;
 	}
 
-	SDL_Surface *s = SurfaceFlip = SDL_ConvertSurface(mSurface, mSurface->format, 0);
-	Uint32 ckey;
-	if (!SDL_GetColorKey(mSurface, &ckey)) {
-		SDL_SetColorKey(SurfaceFlip, SDL_TRUE, ckey);
+	auto flipped = sdl::CopyGraphic(mSurface);
+	if (!flipped || !SDL_FlipSurface(flipped.get(), SDL_FLIP_HORIZONTAL)
+	    || !SDL_SetSurfaceBlendMode(flipped.get(), SDL_BLENDMODE_NONE)) {
+		ErrorPrint("Can't flip graphic '%s': %s\n", File.u8string().c_str(), SDL_GetError());
+		ExitFatal(-1);
 	}
-	SDL_SetSurfaceBlendMode(SurfaceFlip, SDL_BLENDMODE_NONE);
-	if (SurfaceFlip->format->BytesPerPixel == 1) {
-		VideoPaletteListAdd(SurfaceFlip);
+
+	if (SDL_ISPIXELFORMAT_INDEXED(flipped->format)) {
+		VideoPaletteListAdd(flipped.get());
 	}
-	SDL_LockSurface(mSurface);
-	SDL_LockSurface(s);
-	switch (s->format->BytesPerPixel) {
-		case 1:
-			for (int i = 0; i < s->h; ++i) {
-				for (int j = 0; j < s->w; ++j) {
-					((char *)s->pixels)[j + i * s->pitch] =
-						((char *)mSurface->pixels)[s->w - j - 1 + i * mSurface->pitch];
-				}
-			}
-			break;
-		case 3:
-			for (int i = 0; i < s->h; ++i) {
-				for (int j = 0; j < s->w; ++j) {
-					memcpy(&((char *)s->pixels)[j + i * s->pitch],
-						   &((char *)mSurface->pixels)[(s->w - j - 1) * 3 + i * mSurface->pitch], 3);
-				}
-			}
-			break;
-		case 4: {
-			for (int i = 0; i < s->h; ++i) {
-				for (int j = 0; j < s->w; ++j) {
-					memcpy(&((char *)s->pixels)[j + i * s->pitch],
-						   &((char *)mSurface->pixels)[(s->w - j - 1) * 4 + i * mSurface->pitch], 4);
-				}
-			}
-		}
-		break;
-	}
-	SDL_UnlockSurface(mSurface);
-	SDL_UnlockSurface(s);
+	SurfaceFlip = flipped.release();
 
 	frameFlip_map.resize(NumFrames);
 	for (int frame = 0; frame < NumFrames; ++frame) {
@@ -851,11 +824,11 @@ void CGraphic::Resize(int w, int h)
 
 	Resized = true;
 	Uint32 ckey;
-	bool useckey = !SDL_GetColorKey(mSurface, &ckey);
+	bool useckey = SDL_GetSurfaceColorKey(mSurface, &ckey);
 
-	int bpp = mSurface->format->BytesPerPixel;
+	int bpp = SDL_BYTESPERPIXEL(mSurface->format);
 	if (bpp == 1) {
-		SDL_Color pal[256];
+		SDL_Color pal[256]{};
 
 		SDL_LockSurface(mSurface);
 
@@ -871,16 +844,15 @@ void CGraphic::Resize(int w, int h)
 		}
 
 		SDL_UnlockSurface(mSurface);
-		VideoPaletteListRemove(mSurface);
+		const auto *palette = SDL_GetSurfacePalette(mSurface);
+		std::copy_n(palette->colors, std::min(palette->ncolors, 256), pal);
+		FreeSurface(&mSurface);
 
-		memcpy(pal, mSurface->format->palette->colors, sizeof(SDL_Color) * 256);
-		SDL_FreeSurface(mSurface);
-
-		mSurface = SDL_CreateRGBSurfaceFrom(data, w, h, 8, w, 0, 0, 0, 0);
-		if (mSurface->format->BytesPerPixel == 1) {
+		mSurface = sdl::WithPalette(SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_INDEX8, data, w));
+		if (SDL_BYTESPERPIXEL(mSurface->format) == 1) {
 			VideoPaletteListAdd(mSurface);
 		}
-		SDL_SetPaletteColors(mSurface->format->palette, pal, 0, 256);
+		SDL_SetPaletteColors(SDL_GetSurfacePalette(mSurface), pal, 0, 256);
 	} else {
 		SDL_LockSurface(mSurface);
 
@@ -931,20 +903,13 @@ void CGraphic::Resize(int w, int h)
 			}
 		}
 
-		int Rmask = mSurface->format->Rmask;
-		int Gmask = mSurface->format->Gmask;
-		int Bmask = mSurface->format->Bmask;
-		int Amask = mSurface->format->Amask;
-
+		const SDL_PixelFormat format = mSurface->format;
 		SDL_UnlockSurface(mSurface);
-		VideoPaletteListRemove(mSurface);
-		SDL_FreeSurface(mSurface);
-
-		mSurface =
-			SDL_CreateRGBSurfaceFrom(data, w, h, 8 * bpp, w * bpp, Rmask, Gmask, Bmask, Amask);
+		FreeSurface(&mSurface);
+		mSurface = SDL_CreateSurfaceFrom(w, h, format, data, w * bpp);
 	}
 	if (useckey) {
-		SDL_SetColorKey(mSurface, SDL_TRUE, ckey);
+		SDL_SetSurfaceColorKey(mSurface, true, ckey);
 	}
 
 	Height = h / (originHeight / Height);
@@ -1028,23 +993,15 @@ void CGraphic::ExpandFor(const uint16_t numOfFramesToAdd)
 	const uint16_t cols = GetFrameCountPerRow();
 	const int newGraphicHeight = GetGraphicHeight() + Height * ((numOfFramesToAdd - 1) / cols + 1);
 
-	const SDL_PixelFormat *pf = mSurface->format;
-	const uint8_t bpp = mSurface->format->BytesPerPixel;
-	SDL_Surface *newSurface = SDL_CreateRGBSurface(SDL_SWSURFACE,
-	                                               GetGraphicWidth(),
-	                                               newGraphicHeight,
-	                                               8 * bpp,
-	                                               pf->Rmask,
-	                                               pf->Gmask,
-	                                               pf->Bmask,
-	                                               pf->Amask);
+	const uint8_t bpp = SDL_BYTESPERPIXEL(mSurface->format);
+	SDL_Surface *newSurface = sdl::WithPalette(SDL_CreateSurface(GetGraphicWidth(), newGraphicHeight, mSurface->format));
 	uint32_t ckey;
-	const bool useckey = !SDL_GetColorKey(mSurface, &ckey);
+	const bool useckey = SDL_GetSurfaceColorKey(mSurface, &ckey);
 	if (useckey) {
-		SDL_SetColorKey(newSurface, SDL_TRUE, ckey);
+		SDL_SetSurfaceColorKey(newSurface, true, ckey);
 	}
 
-	SDL_FillRect(newSurface, nullptr, useckey ? ckey : 0);
+	SDL_FillSurfaceRect(newSurface, nullptr, useckey ? ckey : 0);
 
 	/// Copy pixels
 	const uint8_t *src = static_cast<uint8_t*>(mSurface->pixels);
@@ -1056,13 +1013,13 @@ void CGraphic::ExpandFor(const uint16_t numOfFramesToAdd)
 	if (bpp == 1) {
 		VideoPaletteListRemove(mSurface);
 
-		const SDL_Palette *palette = mSurface->format->palette;
-		SDL_SetPaletteColors(newSurface->format->palette, palette->colors, 0, palette->ncolors);
+		const SDL_Palette *palette = SDL_GetSurfacePalette(mSurface);
+		SDL_SetPaletteColors(SDL_GetSurfacePalette(newSurface), palette->colors, 0, palette->ncolors);
 
 		VideoPaletteListAdd(newSurface);
 	}
 
-	SDL_FreeSurface(mSurface);
+	SDL_DestroySurface(mSurface);
 	mSurface = newSurface;
 	NumFrames = GetGraphicWidth() / Width * GetGraphicHeight() / Height;
 
@@ -1079,9 +1036,9 @@ void CGraphic::ExpandFor(const uint16_t numOfFramesToAdd)
 */
 bool CGraphic::TransparentPixel(int x, int y)
 {
-	int bpp = mSurface->format->BytesPerPixel;
+	int bpp = SDL_BYTESPERPIXEL(mSurface->format);
 	Uint32 colorkey;
-	bool has_colorkey = !SDL_GetColorKey(mSurface, &colorkey);
+	bool has_colorkey = SDL_GetSurfaceColorKey(mSurface, &colorkey);
 	if ((bpp == 1 && !has_colorkey) || bpp == 3) {
 		return false;
 	}
@@ -1097,7 +1054,7 @@ bool CGraphic::TransparentPixel(int x, int y)
 		bool ckey = has_colorkey;
 		if (ckey && *p == colorkey) {
 			ret = true;
-		} else if (p[mSurface->format->Ashift >> 3] == 255) {
+		} else if (p[SDL_GetPixelFormatDetails(mSurface->format)->Ashift >> 3] == 255) {
 			ret = true;
 		}
 	}
@@ -1117,7 +1074,7 @@ void CGraphic::SetPaletteColor(int idx, int r, int g, int b) {
 	color.r = r;
 	color.g = g;
 	color.b = b;
-	SDL_SetPaletteColors(mSurface->format->palette, &color, idx, 1);
+	SDL_SetPaletteColors(SDL_GetSurfacePalette(mSurface), &color, idx, 1);
 }
 
 void CGraphic::OverlayGraphic(CGraphic *other, bool mask)
@@ -1141,17 +1098,17 @@ void CGraphic::OverlayGraphic(CGraphic *other, bool mask)
 		return;
 	}
 
-	int bpp = mSurface->format->BytesPerPixel;
+	int bpp = SDL_BYTESPERPIXEL(mSurface->format);
 	unsigned int srcColorKey;
 	unsigned int dstColorKey;
 
-	if (!((bpp == 1 && SDL_GetColorKey(other->mSurface, &srcColorKey) == 0 && SDL_GetColorKey(mSurface, &dstColorKey) == 0) || bpp == 4)) {
+	if (!((bpp == 1 && SDL_GetSurfaceColorKey(other->mSurface, &srcColorKey) && SDL_GetSurfaceColorKey(mSurface, &dstColorKey)) || bpp == 4)) {
 		PrintOnStdOut(Format("ERROR: OverlayGraphic only supported for 8-bit graphics with "
 		                     "transparency or RGBA graphics (%s)",
 		                     File.c_str()));
 		return;
 	}
-	if ((bpp != other->mSurface->format->BytesPerPixel)) {
+	if ((bpp != SDL_BYTESPERPIXEL(other->mSurface->format))) {
 		PrintOnStdOut(Format(
 			"ERROR: OverlayGraphic only supported graphics with same depth (%s depth != %s depth)",
 			File.c_str(),
@@ -1190,27 +1147,27 @@ void CGraphic::OverlayGraphic(CGraphic *other, bool mask)
 				for (int y = 0; y < mSurface->h; y++) {
 					uint32_t* src = src_base + x + y * other->mSurface->pitch;
 					uint32_t* dst = dst_base + x + y * mSurface->pitch;
-					double alphaSrc = (*src & other->mSurface->format->Amask) / 255.0;
+					double alphaSrc = (*src & SDL_GetPixelFormatDetails(other->mSurface->format)->Amask) / 255.0;
 					if (mask) {
 						alphaSrc = 1 - alphaSrc;
 					}
-					double alphaDst = (*dst & mSurface->format->Amask) / 255.0;
-					uint8_t rSrc = *src & other->mSurface->format->Rmask;
-					uint8_t rDst = *dst & mSurface->format->Rmask;
-					uint8_t gSrc = *src & other->mSurface->format->Gmask;
-					uint8_t gDst = *dst & mSurface->format->Gmask;
-					uint8_t bSrc = *src & other->mSurface->format->Bmask;
-					uint8_t bDst = *dst & mSurface->format->Bmask;
+					double alphaDst = (*dst & SDL_GetPixelFormatDetails(mSurface->format)->Amask) / 255.0;
+					uint8_t rSrc = *src & SDL_GetPixelFormatDetails(other->mSurface->format)->Rmask;
+					uint8_t rDst = *dst & SDL_GetPixelFormatDetails(mSurface->format)->Rmask;
+					uint8_t gSrc = *src & SDL_GetPixelFormatDetails(other->mSurface->format)->Gmask;
+					uint8_t gDst = *dst & SDL_GetPixelFormatDetails(mSurface->format)->Gmask;
+					uint8_t bSrc = *src & SDL_GetPixelFormatDetails(other->mSurface->format)->Bmask;
+					uint8_t bDst = *dst & SDL_GetPixelFormatDetails(mSurface->format)->Bmask;
 
 					double aOut = std::min(1.0, alphaSrc + alphaDst * (1 - alphaSrc));
 					uint8_t rOut = static_cast<uint8_t>((rSrc * alphaSrc + rDst * alphaDst * (1 - alphaSrc)) / aOut);
 					uint8_t gOut = static_cast<uint8_t>((gSrc * alphaSrc + gDst * alphaDst * (1 - alphaSrc)) / aOut);
 					uint8_t bOut = static_cast<uint8_t>((bSrc * alphaSrc + bDst * alphaDst * (1 - alphaSrc)) / aOut);
 
-					*dst = (static_cast<uint8_t>(aOut * 255) << mSurface->format->Ashift) |
-						(rOut << mSurface->format->Rshift) |
-						(gOut << mSurface->format->Gshift) |
-						(bOut << mSurface->format->Bshift);
+					*dst = (static_cast<uint8_t>(aOut * 255) << SDL_GetPixelFormatDetails(mSurface->format)->Ashift) |
+						(rOut << SDL_GetPixelFormatDetails(mSurface->format)->Rshift) |
+						(gOut << SDL_GetPixelFormatDetails(mSurface->format)->Gshift) |
+						(bOut << SDL_GetPixelFormatDetails(mSurface->format)->Bshift);
 				}
 			}
 			break;
@@ -1236,7 +1193,7 @@ static inline void dither(SDL_Surface *Surface) {
 
 static void applyAlphaGrayscaleToSurface(SDL_Surface **src, int alpha)
 {
-	SDL_Surface *alphaSurface = SDL_CreateRGBSurface(0, (*src)->w, (*src)->h, 32, RMASK, GMASK, BMASK, AMASK);
+	SDL_Surface *alphaSurface = SDL_CreateSurface((*src)->w, (*src)->h, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK));
 	if (!alphaSurface) {
 		ErrorPrint("Cannot create surface: %s\n", SDL_GetError());
 		ExitFatal(-1);
@@ -1244,14 +1201,14 @@ static void applyAlphaGrayscaleToSurface(SDL_Surface **src, int alpha)
 	SDL_BlitSurface(*src, nullptr, alphaSurface, nullptr);
 	SDL_SetSurfaceAlphaMod(alphaSurface, alpha);
 	SDL_SetSurfaceColorMod(alphaSurface, 0, 0, 0);
-	SDL_FreeSurface(*src);
+	SDL_DestroySurface(*src);
 	*src = alphaSurface;
 }
 
 static void shrinkSurfaceFramesInY(SDL_Surface **src, int shrink, const std::vector<CGraphic::frame_pos_t> &frameMap, int frameW, int frameH)
 {
 	shrink = std::abs(shrink);
-	SDL_Surface *alphaSurface = SDL_CreateRGBSurface(0, (*src)->w, (*src)->h, 32, RMASK, GMASK, BMASK, AMASK);
+	SDL_Surface *alphaSurface = SDL_CreateSurface((*src)->w, (*src)->h, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK));
 	if (!alphaSurface) {
 		ErrorPrint("Cannot create surface: %s\n", SDL_GetError());
 		ExitFatal(-1);
@@ -1259,9 +1216,9 @@ static void shrinkSurfaceFramesInY(SDL_Surface **src, int shrink, const std::vec
 	for (const auto& frame : frameMap) {
 		const SDL_Rect srcRect = { frame.x, frame.y, frameW, frameH };
 		SDL_Rect dstRect = { frame.x, frame.y + shrink / 2, frameW, frameH - (shrink - shrink / 2) };
-		SDL_BlitScaled(*src, &srcRect, alphaSurface, &dstRect);
+		SDL_BlitSurfaceScaled(*src, &srcRect, alphaSurface, &dstRect, SDL_SCALEMODE_NEAREST);
 	}
-	SDL_FreeSurface(*src);
+	SDL_DestroySurface(*src);
 	*src = alphaSurface;
 }
 
@@ -1343,7 +1300,7 @@ CFiller::bits_map::~bits_map()
 void CFiller::bits_map::Init(CGraphic *g)
 {
 	SDL_Surface *s = g->getSurface();
-	int bpp = s->format->BytesPerPixel;
+	int bpp = SDL_BYTESPERPIXEL(s->format);
 	unsigned int ckey;
 
 	if (bstore) {
@@ -1353,7 +1310,7 @@ void CFiller::bits_map::Init(CGraphic *g)
 		Height = 0;
 	}
 
-	if ((bpp == 1 && SDL_GetColorKey(s, &ckey) != 0) || bpp == 3) {
+	if ((bpp == 1 && !SDL_GetSurfaceColorKey(s, &ckey)) || bpp == 3) {
 		return;
 	}
 
@@ -1367,7 +1324,7 @@ void CFiller::bits_map::Init(CGraphic *g)
 
 	SDL_LockSurface(s);
 
-	switch (s->format->BytesPerPixel) {
+	switch (SDL_BYTESPERPIXEL(s->format)) {
 		case 1: {
 			unsigned char *ptr = (unsigned char *)s->pixels;
 
@@ -1391,7 +1348,7 @@ void CFiller::bits_map::Init(CGraphic *g)
 			break;
 		case 4:
 		{
-			if (!SDL_GetColorKey(s, &ckey)) {
+			if (SDL_GetSurfaceColorKey(s, &ckey)) {
 				unsigned int *ptr = (unsigned int *)s->pixels;
 
 				for (int i = 0; i < Height; ++i) {

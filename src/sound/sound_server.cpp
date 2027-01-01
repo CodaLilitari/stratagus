@@ -35,6 +35,8 @@
 --  Includes
 ----------------------------------------------------------------------------*/
 
+#include <algorithm>
+#include <atomic>
 #include <numeric>
 
 #include "stratagus.h"
@@ -46,10 +48,11 @@
 #endif
 
 #include "iolib.h"
+#include "movie_audio.h"
 #include "unit.h"
 
-#include <SDL.h>
-#include <SDL_mixer.h>
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 
 #ifdef USE_WIN32
 #include <windows.h>
@@ -62,10 +65,6 @@
 --  Variables
 ----------------------------------------------------------------------------*/
 
-static const int NotYetLoadedMagic = static_cast<int>(0xcafebeef);
-
-uint32_t SDL_SOUND_FINISHED;
-
 static bool SoundInitialized;    /// is sound initialized
 static bool MusicEnabled = true;
 static bool EffectsEnabled = true;
@@ -73,7 +72,7 @@ static double VolumeScale = 1.0;
 static int MusicVolume = 0;
 
 #ifdef USE_WIN32
-static bool externalPlayerIsPlaying = false;
+static std::atomic<bool> externalPlayerIsPlaying = false;
 
 static HANDLE g_hStatusThread;
 static HANDLE g_hDebugThread;
@@ -122,8 +121,16 @@ static void KillPlayingProcess() {
 }
 
 static bool External_Play(const std::string &file) {
-	const char *audioDriver = SDL_GetHint("SDL_AUDIODRIVER");
-	static bool useNativeMidi = (!Mix_HasMusicDecoder("TIMIDITY") || SDL_GetHintBoolean("SDL_NATIVE_MUSIC", SDL_FALSE)) && (!audioDriver || strcmp(audioDriver, "dummy"));
+	const char *audioDriver = SDL_GetCurrentAudioDriver();
+	bool hasTimidity = false;
+	for (int i = 0; i < MIX_GetNumAudioDecoders(); ++i) {
+		if (SDL_strcasecmp(MIX_GetAudioDecoder(i), "TIMIDITY") == 0) {
+			hasTimidity = true;
+			break;
+		}
+	}
+	const bool useNativeMidi = (!hasTimidity || SDL_GetHintBoolean("SDL_NATIVE_MUSIC", false))
+	                           && (!audioDriver || strcmp(audioDriver, "dummy"));
 	if (!useNativeMidi) {
 		return false;
 	}
@@ -249,25 +256,49 @@ static bool External_Volume(int /*volume*/, int /*oldVolume*/) {
 }
 #endif
 
-/// Channels for sound effects and unit speech
-struct SoundChannel {
-	std::unique_ptr<Origin> Unit;          /// pointer to unit, who plays the sound, if any
-	void (*FinishedCallback)(int channel) = nullptr; /// Callback for when a sample finishes playing
+/// Keep engine-owned metadata on the main thread. A MIX_Track holds its
+/// own reference to the audio while the source sample may be released.
+struct SoundSample
+{
+	std::string Path;
+	MIX_Audio *Audio = nullptr;
 };
 
-#define MaxChannels 64     /// How many channels are supported
-
-static SoundChannel Channels[MaxChannels];
-
-static void ChannelFinished(int channel);
-
-/**
-**  Check if this sound is already playing
-*/
-bool SampleIsPlaying(Mix_Chunk *sample)
+struct SoundChannel
 {
+	MIX_Track *Track = nullptr;
+	SoundSample *Sample = nullptr;
+	unsigned UnitId = 0;
+	void (*FinishedCallback)(int channel) = nullptr;
+};
+
+static constexpr int MaxChannels = 64;
+// Retain the driver's historical gain curve. The engine passes 0..255,
+// saturating at 128 after applying the user's effects-volume setting.
+static constexpr int MaxGain = 128;
+static SoundChannel Channels[MaxChannels];
+static MIX_Mixer *Mixer = nullptr;
+static MIX_Track *MusicTrack = nullptr;
+static MIX_Audio *currentMusic = nullptr;
+
+static MIX_Track *GetTrack(int channel)
+{
+	return channel >= 0 && channel < MaxChannels ? Channels[channel].Track : nullptr;
+}
+
+SoundSample *GetChannelSample(int channel)
+{
+	auto *track = GetTrack(channel);
+	return track && MIX_TrackPlaying(track) ? Channels[channel].Sample : nullptr;
+}
+
+bool SampleIsPlaying(SoundSample *sample)
+{
+	if (!sample) {
+		return false;
+	}
 	for (int i = 0; i < MaxChannels; ++i) {
-		if (Mix_GetChunk(i) == sample && Mix_Playing(i)) {
+		if (Channels[i].Sample == sample && GetChannelSample(i)) {
 			return true;
 		}
 	}
@@ -280,261 +311,185 @@ bool UnitSoundIsPlaying(const Origin &origin)
 		return false;
 	}
 	for (int i = 0; i < MaxChannels; ++i) {
-		if (Channels[i].Unit && origin.Id == Channels[i].Unit->Id && Mix_Playing(i)) {
+		if (Channels[i].UnitId == origin.Id && GetChannelSample(i)) {
 			return true;
 		}
 	}
 	return false;
 }
 
-/**
-**  A channel is finished playing
-*/
-static void ChannelFinished(int channel)
+// A finished PlayFile track stays reserved until its listener runs.
+// Never invoke Lua or free a sample on the mixer's audio thread.
+void DispatchSoundCallbacks()
 {
-	if (channel < 0 || channel >= MaxChannels) {
-		ErrorPrint("ERROR: Out of bounds channel (how?)\n");
+	if (!SoundInitialized) {
 		return;
 	}
-	if (Channels[channel].FinishedCallback != nullptr) {
-		SDL_Event event;
-		SDL_zero(event);
-		event.type = SDL_SOUND_FINISHED;
-		event.user.code = channel;
-		event.user.data1 = (void*) Channels[channel].FinishedCallback;
-		SDL_PeepEvents(&event, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+	for (int i = 0; i < MaxChannels; ++i) {
+		auto &channel = Channels[i];
+		if (channel.FinishedCallback && !MIX_TrackPlaying(channel.Track)) {
+			auto callback = channel.FinishedCallback;
+			channel.FinishedCallback = nullptr;
+			callback(i);
+		}
 	}
-	Channels[channel].Unit = nullptr;
+	DispatchMusicFinished();
 }
 
-void HandleSoundEvent(SDL_Event &event)
-{
-	((void (*)(int channel))(event.user.data1))((int) event.user.code);
-}
-
-/**
-**  Set the channel volume
-**
-**  @param channel  Channel to set
-**  @param volume   New volume 0-255, <0 will not set the volume
-**
-**  @return         Current volume of the channel, -1 for error
-*/
 int SetChannelVolume(int channel, int volume)
 {
-	return Mix_Volume(channel, volume * VolumeScale);
+	auto *track = GetTrack(channel);
+	if (!track) {
+		return -1;
+	}
+	const int previous = static_cast<int>(MIX_GetTrackGain(track) * MaxGain);
+	if (volume >= 0) {
+		const int gain = std::clamp(static_cast<int>(volume * VolumeScale), 0, MaxGain);
+		if (!MIX_SetTrackGain(track, static_cast<float>(gain) / MaxGain)) {
+			return -1;
+		}
+	}
+	return previous;
 }
 
-/**
-**  Set the channel stereo
-**
-**  @param channel  Channel to set
-**  @param stereo   -128 to 127, out of range will not set the stereo
-**
-**  @return         Current stereo of the channel, -1 for error
-*/
 void SetChannelStereo(int channel, int stereo)
 {
-	if (Preference.StereoSound == false) {
-		Mix_SetPanning(channel, 255, 255);
-	} else {
-		int left, right;
-		if (stereo > 0) {
-			left = 255 - stereo;
-			right = 255;
-		} else {
-			left = 255;
-			right = 255 + stereo;
-		}
-		Mix_SetPanning(channel, left, right);
+	if (auto *track = GetTrack(channel)) {
+		const int pan = Preference.StereoSound ? std::clamp(stereo, -128, 127) : 0;
+		const MIX_StereoGains gains{1.f - std::max(pan, 0) / 255.f, 1.f + std::min(pan, 0) / 255.f};
+		MIX_SetTrackStereo(track, &gains);
 	}
 }
 
-/**
-**  Get the sample playing on a channel
-*/
-Mix_Chunk *GetChannelSample(int channel)
-{
-	if (Mix_Playing(channel)) {
-		return Mix_GetChunk(channel);
-	}
-	return nullptr;
-}
-
-/**
-**  Stop a channel
-**
-**  @param channel  Channel to stop
-*/
 void StopChannel(int channel)
 {
-	if (channel >= 0 && channel < MaxChannels) {
+	if (auto *track = GetTrack(channel)) {
 		Channels[channel].FinishedCallback = nullptr;
+		Channels[channel].Sample = nullptr;
+		Channels[channel].UnitId = 0;
+		MIX_StopTrack(track, 0);
+		MIX_SetTrackAudio(track, nullptr);
 	}
-	Mix_HaltChannel(channel);
 }
 
-/**
-**  Stop all channels
-*/
 void StopAllChannels()
 {
 	for (int i = 0; i < MaxChannels; ++i) {
-		Channels[i].FinishedCallback = nullptr;
+		StopChannel(i);
 	}
-	Mix_HaltChannel(-1);
 }
 
-static Mix_Music *currentMusic = nullptr;
-
-static Mix_Music *LoadMusic(const char *name)
+// Predecode frequently reused effects. Music stays encoded until playback.
+// CFile also handles compressed assets that cannot be opened by SDL directly.
+static MIX_Audio *LoadAudio(const std::string &path, bool predecode)
 {
-	if (currentMusic) {
-		StopMusic();
-		Mix_FreeMusic(currentMusic);
-	}
-	currentMusic = Mix_LoadMUS(name);
-	if (currentMusic) {
-		return currentMusic;
-	}
-
-	auto f = std::make_unique<CFile>();
-	if (f->open(name, CL_OPEN_READ) == -1) {
-		printf("Can't open file '%s'\n", name);
+	if (!Mixer) {
 		return nullptr;
 	}
-	currentMusic = Mix_LoadMUS_RW(CFile::to_SDL_RWops(std::move(f)), 1);
+#ifdef USE_VORBIS
+	if (!predecode && path.size() >= 4 && !SDL_strcasecmp(path.c_str() + path.size() - 4, ".ogv")) {
+		CFile movie;
+		if (movie.open(path.c_str(), CL_OPEN_READ) == -1) {
+			return nullptr;
+		}
+		const auto audio = cinematic::VorbisPages([&movie](char *bytes, int size) {
+			return movie.read(bytes, size);
+		});
+		if (!audio.empty()) {
+			// MIX_LoadAudio_IO copies the encoded stream before closing it.
+			auto *stream = SDL_IOFromConstMem(audio.data(), audio.size());
+			if (stream) return MIX_LoadAudio_IO(Mixer, stream, false, true);
+		}
+	}
+#endif
+	if (auto *audio = MIX_LoadAudio(Mixer, path.c_str(), predecode)) {
+		return audio;
+	}
+	auto file = std::make_unique<CFile>();
+	if (file->open(path.c_str(), CL_OPEN_READ) == -1) {
+		return nullptr;
+	}
+	auto *stream = CFile::toSDLStream(std::move(file));
+	return stream ? MIX_LoadAudio_IO(Mixer, stream, predecode, true) : nullptr;
+}
+
+MIX_Audio *LoadMusic(const std::string &name)
+{
+	StopMusic();
+	if (currentMusic) {
+		MIX_SetTrackAudio(MusicTrack, nullptr);
+		MIX_DestroyAudio(currentMusic);
+	}
+	currentMusic = LoadAudio(LibraryFileName(name), false);
+	if (!currentMusic) {
+		ErrorPrint("Can't load the music '%s': %s\n", name.c_str(), SDL_GetError());
+	}
 	return currentMusic;
 }
 
-static sdl2::ChunkPtr ForceLoadSample(const char *name)
+sdl::ChunkPtr LoadSample(const std::string &name)
 {
-	sdl2::ChunkPtr r{Mix_LoadWAV(name)};
-	if (r) {
-		return r;
-	}
-	auto f = std::make_unique<CFile>();
-	if (f->open(name, CL_OPEN_READ) == -1) {
-		printf("Can't open file '%s'\n", name);
+	sdl::ChunkPtr sample(new SoundSample);
+	sample->Path = LibraryFileName(name);
+#ifndef DYNAMIC_LOAD
+	sample->Audio = LoadAudio(sample->Path, true);
+	if (!sample->Audio) {
+		ErrorPrint("Can't load the sound '%s': %s\n", name.c_str(), SDL_GetError());
 		return nullptr;
 	}
-	return sdl2::ChunkPtr{Mix_LoadWAV_RW(CFile::to_SDL_RWops(std::move(f)), 1)};
-}
-
-static sdl2::ChunkPtr LoadSample(const char *name)
-{
-#ifdef DYNAMIC_LOAD
-	sdl2::ChunkPtr r{(Mix_Chunk *) SDL_calloc(sizeof(Mix_Chunk), 1)};
-	r->allocated = NotYetLoadedMagic;
-	r->abuf = (Uint8 *)(strdup(name));
-	return r;
-#else
-	return ForceLoadSample(name);
 #endif
-}
-
-/**
-**  Load a music file
-**
-**  @param name  File name
-**
-**  @return      Mix_Music pointer
-*/
-Mix_Music *LoadMusic(const std::string &name)
-{
-	const fs::path filename = LibraryFileName(name);
-	Mix_Music *music = LoadMusic(filename.string().c_str());
-
-	if (music == nullptr) {
-		ErrorPrint("Can't load the music '%s'\n", name.c_str());
-	}
-	return music;
-}
-
-/**
-**  Load a sample
-**
-**  @param name  File name of sample (short version).
-**
-**  @return      General sample loaded from file into memory.
-**
-**  @todo  Add streaming, caching support.
-*/
-sdl2::ChunkPtr LoadSample(const std::string &name)
-{
-	const fs::path filename = LibraryFileName(name);
-	auto sample = LoadSample(filename.string().c_str());
-
-	if (sample == nullptr) {
-		ErrorPrint("Can't load the sound '%s': %s\n", name.c_str(), Mix_GetError());
-	}
 	return sample;
 }
 
-/**
- * Free a sample loaded with LoadSample.
- *
- * @param sample
- */
-void FreeSample(Mix_Chunk *sample)
+void FreeSample(SoundSample *sample)
 {
-	if (sample == nullptr) {
-		return;
-	}
-#ifdef DYNAMIC_LOAD
-	if (sample->allocated == NotYetLoadedMagic) {
-		free(sample->abuf);
-		SDL_free(sample);
-		return;
-	}
-#endif
-	if (sample->allocated == 1) {
-		Mix_FreeChunk(sample);
-	}
-}
-
-/**
-**  Play a sound sample
-**
-**  @param sample  Sample to play
-**
-**  @return        Channel number, -1 for error
-*/
-static int PlaySample(Mix_Chunk *sample, Origin *origin, void (*callback)(int channel))
-{
-	int channel = -1;
-	if (SoundEnabled() && EffectsEnabled && sample) {
-		DebugPrint("play sample %d\n", sample->volume);
-#ifdef DYNAMIC_LOAD
-		if (sample->allocated == NotYetLoadedMagic) {
-			char *name = (char*)(sample->abuf);
-			if (auto loadedSample = ForceLoadSample(name)) {
-				std::swap(*sample, *loadedSample);
-			} else {
-				return -1;
+	if (sample && Mixer && sample->Audio) {
+		for (int i = 0; i < MaxChannels; ++i) {
+			if (Channels[i].Sample == sample) {
+				StopChannel(i);
 			}
 		}
-#endif
-		channel = Mix_PlayChannel(-1, sample, 0);
-		if (channel >= 0 && channel < MaxChannels) {
-			Channels[channel].FinishedCallback = callback;
-			if (origin && origin->Base) {
-				auto source = std::make_unique<Origin>();
-				source->Base = origin->Base;
-				source->Id = origin->Id;
-				Channels[channel].Unit = std::move(source);
-			}
-		}
+		MIX_DestroyAudio(sample->Audio);
 	}
-	return channel;
+	delete sample;
 }
 
-int PlaySample(Mix_Chunk *sample, Origin *origin)
+static int PlaySample(SoundSample *sample, Origin *origin, void (*callback)(int channel))
+{
+	if (!SoundEnabled() || !EffectsEnabled || !sample) {
+		return -1;
+	}
+	if (!sample->Audio) {
+		sample->Audio = LoadAudio(sample->Path, true);
+		if (!sample->Audio) {
+			return -1;
+		}
+	}
+	for (int i = 0; i < MaxChannels; ++i) {
+		auto &channel = Channels[i];
+		if (channel.FinishedCallback || MIX_TrackPlaying(channel.Track)) {
+			continue;
+		}
+		// A reused track must not inherit panning or gain from its last sound.
+		SetChannelStereo(i, 0);
+		SetChannelVolume(i, MaxSampleVolume);
+		if (!MIX_SetTrackAudio(channel.Track, sample->Audio) || !MIX_PlayTrack(channel.Track, 0)) {
+			return -1;
+		}
+		channel.Sample = sample;
+		channel.UnitId = origin && origin->Base ? origin->Id : 0;
+		channel.FinishedCallback = callback;
+		return i;
+	}
+	return -1;
+}
+
+int PlaySample(SoundSample *sample, Origin *origin)
 {
 	return PlaySample(sample, origin, nullptr);
 }
 
-int PlaySample(Mix_Chunk *sample, void (*callback)(int channel))
+int PlaySample(SoundSample *sample, void (*callback)(int channel))
 {
 	return PlaySample(sample, nullptr, callback);
 }
@@ -578,14 +533,6 @@ bool IsEffectsEnabled()
 ----------------------------------------------------------------------------*/
 
 /**
-**  Set the music finished callback
-*/
-void SetMusicFinishedCallback(void (*callback)())
-{
-	Mix_HookMusicFinished(callback);
-}
-
-/**
 **  Play a music file. This also enables the music finished callback.
 **
 **  @param file  Name of music file, format is automatically detected.
@@ -598,15 +545,14 @@ int PlayMusic(const std::string &file)
 		return -1;
 	}
 	DebugPrint("play music %s\n", file.c_str());
-	CallbackMusicEnable();
+	StopMusic();
 
 	if (External_Play(file)) {
 		return 0;
 	}
 
-	Mix_Music *music = LoadMusic(file);
-	if (music) {
-		Mix_PlayMusic(music, 0);
+	auto *music = LoadMusic(file);
+	if (music && MIX_SetTrackAudio(MusicTrack, music) && MIX_PlayTrack(MusicTrack, 0)) {
 		return 0;
 	} else {
 		ErrorPrint("Could not play '%s'\n", file.c_str());
@@ -620,8 +566,9 @@ int PlayMusic(const std::string &file)
 void StopMusic()
 {
 	CallbackMusicDisable();
-	if (!External_Stop()) {
-		Mix_HaltMusic();
+	External_Stop();
+	if (MusicTrack) {
+		MIX_StopTrack(MusicTrack, 0);
 	}
 	CallbackMusicEnable();
 }
@@ -637,7 +584,9 @@ void SetMusicVolume(int volume)
 	// so we adjust the music
 	int oldVolume = MusicVolume;
 	MusicVolume = volume;
-	Mix_VolumeMusic(MusicVolume);
+	if (MusicTrack) {
+		MIX_SetTrackGain(MusicTrack, static_cast<float>(std::clamp(volume, 0, MaxGain)) / MaxGain);
+	}
 	External_Volume(MusicVolume, oldVolume);
 }
 
@@ -675,7 +624,7 @@ bool IsMusicEnabled()
 */
 bool IsMusicPlaying()
 {
-	return Mix_PlayingMusic() || External_IsPlaying();
+	return (MusicTrack && MIX_TrackPlaying(MusicTrack)) || External_IsPlaying();
 }
 
 /*----------------------------------------------------------------------------
@@ -690,84 +639,85 @@ bool SoundEnabled()
 	return SoundInitialized;
 }
 
-/**
-**  Initialize sound card hardware part with SDL.
-**
-**  @param freq  Sample frequency (44100,22050,11025 hz).
-**  @param size  Sample size (8bit, 16bit)
-**
-**  @return      false if failure, true if everything ok.
-*/
-static bool InitSdlSound()
+static void SDLCALL MusicStopped(void *, MIX_Track *)
 {
-	fs::path timidityCfg(StratagusLibPath);
-	timidityCfg = timidityCfg / "timidity" / "timidity.cfg";
-#ifndef BUILD_VENDORED_SDL
-	const char *cfg = SDL_getenv("TIMIDITY_CFG");
-	if (!cfg && fs::exists(timidityCfg)) {
-		SDL_setenv("TIMIDITY_CFG", timidityCfg.generic_u8string().c_str(), 0);
-	} else {
-		SDL_setenv("TIMIDITY_CFG", (GetExecutablePath().parent_path() / "freepats" / "crude.cfg").generic_u8string().c_str(), 0);
-	}
-#else
-	if (fs::exists(timidityCfg)) {
-		Mix_SetTimidityCfg(timidityCfg.generic_u8string().c_str());
-	} else {
-		Mix_SetTimidityCfg((GetExecutablePath().parent_path() / "freepats" / "crude.cfg").generic_u8string().c_str());
-	}
-#endif
-	// just activate everything we can by setting all bits
-	Mix_Init(std::numeric_limits<unsigned int>::max());
-	if (Mix_OpenAudio(MIX_DEFAULT_FREQUENCY, MIX_DEFAULT_FORMAT, MIX_DEFAULT_CHANNELS, 1024)) {
-		ErrorPrint("Couldn't open audio: %s\n", SDL_GetError());
-		return false;
-	} else {
-		printf("Supported sound decoders:");
-		for (int i = 0; i < Mix_GetNumChunkDecoders(); i++) {
-			printf(" %s", Mix_GetChunkDecoder(i));
-		}
-		printf("\nSupported music decoders:");
-		for (int i = 0; i < Mix_GetNumMusicDecoders(); i++) {
-			printf(" %s", Mix_GetMusicDecoder(i));
-		}
-		printf("\n");
-	}
-	return true;
+	CallbackMusicTrigger();
 }
 
-/**
-**  Initialize sound card.
-**
-**  @return  false if failure, true if everything ok.
-*/
 bool InitSound()
 {
-	//
-	// Open sound device, 8bit samples, stereo.
-	//
-	if (!InitSdlSound()) {
-		SoundInitialized = false;
+	if (SoundInitialized) {
+		return true;
+	}
+	if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+		ErrorPrint("Couldn't initialize audio: %s\n", SDL_GetError());
 		return false;
 	}
-	SDL_SOUND_FINISHED = SDL_RegisterEvents(1);
+	if (!SDL_getenv("TIMIDITY_CFG")) {
+		fs::path cfg = fs::path(StratagusLibPath) / "timidity" / "timidity.cfg";
+		if (!fs::exists(cfg)) {
+			cfg = GetExecutablePath().parent_path() / "freepats" / "crude.cfg";
+		}
+		if (fs::exists(cfg)) {
+			SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "TIMIDITY_CFG", cfg.generic_u8string().c_str(), false);
+		}
+	}
+	if (!MIX_Init()) {
+		ErrorPrint("Couldn't initialize SDL_mixer: %s\n", SDL_GetError());
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+		return false;
+	}
+	Mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+	if (!Mixer) {
+		ErrorPrint("Couldn't open audio: %s\n", SDL_GetError());
+		MIX_Quit();
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+		return false;
+	}
+	MusicTrack = MIX_CreateTrack(Mixer);
+	if (!MusicTrack || !MIX_SetTrackStoppedCallback(MusicTrack, MusicStopped, nullptr)) {
+		ErrorPrint("Couldn't initialize music: %s\n", SDL_GetError());
+		QuitSound();
+		return false;
+	}
+	for (auto &channel : Channels) {
+		channel.Track = MIX_CreateTrack(Mixer);
+		if (!channel.Track) {
+			ErrorPrint("Couldn't allocate effect track: %s\n", SDL_GetError());
+			QuitSound();
+			return false;
+		}
+	}
+	printf("Supported audio decoders:");
+	for (int i = 0; i < MIX_GetNumAudioDecoders(); ++i) {
+		printf(" %s", MIX_GetAudioDecoder(i));
+	}
+	printf("\n");
 	SoundInitialized = true;
-	Mix_AllocateChannels(MaxChannels);
-	Mix_ChannelFinished(ChannelFinished);
-
-	// Now we're ready for the callback to run
-	Mix_ResumeMusic();
-	Mix_Resume(-1);
 	return true;
 }
 
-/**
-**  Cleanup sound server.
-*/
 void QuitSound()
 {
-	Mix_CloseAudio();
-	Mix_Quit();
+	if (!Mixer) {
+		return;
+	}
 	SoundInitialized = false;
+	CallbackMusicDisable();
+	External_Stop();
+	// Destroying the mixer stops and releases all its tracks.
+	MIX_DestroyMixer(Mixer);
+	Mixer = nullptr;
+	MusicTrack = nullptr;
+	for (auto &channel : Channels) {
+		channel = {};
+	}
+	if (currentMusic) {
+		MIX_DestroyAudio(currentMusic);
+		currentMusic = nullptr;
+	}
+	MIX_Quit();
+	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 //@}

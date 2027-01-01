@@ -1,7 +1,7 @@
 #ifndef __RENDERER_H__
 #define __RENDERER_H__
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <cassert>
 
 struct CPrimitives {

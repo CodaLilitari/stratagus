@@ -35,13 +35,13 @@
 
 #include "color.h"
 #include "filesystem.h"
-#include "sdl2_helper.h"
+#include "sdl_helper.h"
 #include "shaders.h"
 #include "stratagus.h"
 #include "vec2i.h"
 
-#include <SDL.h>
-#include <SDL_image.h>
+#include <SDL3/SDL.h>
+#include <SDL3_image/SDL_image.h>
 #include <guisan.hpp>
 #include <guisan/sdl/sdlimage.hpp>
 #include <memory>
@@ -217,7 +217,7 @@ public:
 /**
 **  An animated image
 **
-**  Which format the file uses is up to the file: SDL2_image decodes animated
+**  Which format the file uses is up to the file: SDL3_image decodes animated
 **  WebP, animated GIF and anything else it grows support for, so the game data
 **  can pick whatever is smaller without the engine caring.
 */
@@ -247,7 +247,7 @@ private:
 	void advance();
 
 	std::string name;
-	IMG_Animation *anim = nullptr;		// frames and delays, as decoded by SDL2_image
+	IMG_Animation *anim = nullptr;		// frames and delays, as decoded by SDL3_image
 	unsigned long ticks = 0;		// time the frame currently shown has to stay on screen
 	int frame = 0;				// number of the next frame to show
 	int iteration = 0;			// number of loops played so far
@@ -333,26 +333,26 @@ public:
 	void FillCircleClip(Uint32 color, const PixelPos &screenPos, int radius);
 	void FillTransCircleClip(Uint32 color, int x, int y, int radius, unsigned char alpha);
 
-	Uint32 MapRGB(SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b) { return SDL_MapRGB(f, r, g, b); }
-	Uint32 MapRGB(SDL_PixelFormat *f, const CColor &color)
+	Uint32 MapRGB(SDL_PixelFormat f, Uint8 r, Uint8 g, Uint8 b) { return SDL_MapRGB(SDL_GetPixelFormatDetails(f), nullptr, r, g, b); }
+	Uint32 MapRGB(SDL_PixelFormat f, const CColor &color)
 	{
 		return MapRGB(f, color.R, color.G, color.B);
 	}
-	Uint32 MapRGBA(SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
+	Uint32 MapRGBA(SDL_PixelFormat f, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
 	{
-		return SDL_MapRGBA(f, r, g, b, a);
+		return SDL_MapRGBA(SDL_GetPixelFormatDetails(f), nullptr, r, g, b, a);
 	}
-	Uint32 MapRGBA(SDL_PixelFormat *f, const CColor &color)
+	Uint32 MapRGBA(SDL_PixelFormat f, const CColor &color)
 	{
 		return MapRGBA(f, color.R, color.G, color.B, color.A);
 	}
-	void GetRGB(Uint32 c, SDL_PixelFormat *f, Uint8 *r, Uint8 *g, Uint8 *b)
+	void GetRGB(Uint32 c, SDL_PixelFormat f, Uint8 *r, Uint8 *g, Uint8 *b)
 	{
-		SDL_GetRGB(c, f, r, g, b);
+		SDL_GetRGB(c, SDL_GetPixelFormatDetails(f), nullptr, r, g, b);
 	}
-	void GetRGBA(Uint32 c, SDL_PixelFormat *f, Uint8 *r, Uint8 *g, Uint8 *b, Uint8 *a)
+	void GetRGBA(Uint32 c, SDL_PixelFormat f, Uint8 *r, Uint8 *g, Uint8 *b, Uint8 *a)
 	{
-		SDL_GetRGBA(c, f, r, g, b, a);
+		SDL_GetRGBA(c, SDL_GetPixelFormatDetails(f), nullptr, r, g, b, a);
 	}
 
 	int Width = 0;
@@ -361,7 +361,7 @@ public:
 	int WindowHeight = 0;
 	double VerticalPixelSize = 1.;
 	std::string ScaleQuality = "nearest"; /// "nearest" or "linear"
-	sdl2::CursorPtr blankCursor;
+	sdl::CursorPtr blankCursor;
 	int Depth = 0;
 	bool FullScreen = false;
 };
@@ -397,12 +397,6 @@ extern void SetPlayersPalette();
 
 /// register lua function
 extern void VideoCclRegister();
-
-/// initialize the image loaders part
-extern void InitImageLoaders();
-
-/// de-initialize the image loaders
-extern void DeInitImageLoaders();
 
 /// initialize the video part
 extern void InitVideo();

@@ -98,7 +98,7 @@ jobs:
 
       - name: Install the libraries the engine is built against
         if: inputs.platform == 'macos'
-        run: brew install dylibbundler sdl2 sdl2_mixer sdl2_image theora lua ffmpeg
+        run: brew install dylibbundler sdl3 sdl3_mixer sdl3_image theora lua ffmpeg
 
       - name: Install NSIS
         if: inputs.platform == 'windows'
@@ -153,7 +153,7 @@ jobs:
         shell: bash
         run: |
           cd $ENGINE_SRC/build
-          ctest --output-on-failure
+          ctest -C "$build_type" --output-on-failure
 
       - name: Run Timeless Tales tests for Stratagus jobs
         if: inputs.platform == 'linux' && inputs.run_stratagus_tests

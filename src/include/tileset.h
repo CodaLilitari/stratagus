@@ -37,7 +37,7 @@
 ----------------------------------------------------------------------------*/
 
 #include "script.h"
-#include "sdl2_helper.h"
+#include "sdl_helper.h"
 #include "util.h"
 #include "vec2i.h"
 #include "video.h"
@@ -48,7 +48,7 @@
 #include <queue>
 #include <set>
 
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 struct lua_State;
 
 using tile_index		= uint16_t;
@@ -392,12 +392,12 @@ public:
 		return index;
 	}
 
-	sdl2::SurfacePtr pullOutImage()
+	sdl::SurfacePtr pullOutImage()
 	{
 		if (Result.Images.empty()) {
 			return  nullptr;
 		}
-		sdl2::SurfacePtr image {std::move(Result.Images.front())};
+		sdl::SurfacePtr image {std::move(Result.Images.front())};
 		Result.Images.pop();
 
 		return image;
@@ -421,7 +421,7 @@ private:
 	void flipImages(lua_State *luaStack, sequence_of_images &images) const;
 	void composeByChromaKey(lua_State *luaStack, sequence_of_images &dstImages) const;
 	void parseModifier(lua_State *luaStack, const int argPos, sequence_of_images &images) const;
-	sdl2::SurfacePtr newBlankImage() const;
+	sdl::SurfacePtr newBlankImage() const;
 	bool isModifierPresent(lua_State *luaStack) const;
 
 	std::vector<uint8_t> buildIndexesRow16(const uint8_t upperBound, const uint16_t length = 16) const;
@@ -429,7 +429,7 @@ private:
 	std::vector<sequence_of_imagesPtrs> buildSequences_Fair(std::vector<sequence_of_images> const &src) const;
 	std::vector<sequence_of_imagesPtrs> buildSequences(std::vector<sequence_of_images> const &src, const bool isFairMethod = true) const;
 
-	sdl2::SurfacePtr composeImage(sequence_of_imagesPtrs &src) const;
+	sdl::SurfacePtr composeImage(sequence_of_imagesPtrs &src) const;
 	void parseExtended(lua_State *luaStack);
 
 private:
@@ -440,7 +440,7 @@ private:
 	struct TilesGraphics
 	{
 		std::queue<graphic_index> Indexes;
-		std::queue<sdl2::SurfacePtr> Images;
+		std::queue<sdl::SurfacePtr> Images;
 	};
 	TilesGraphics Result;
 };

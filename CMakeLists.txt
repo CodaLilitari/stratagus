@@ -48,9 +48,8 @@ set(STRATAGUS_PATCH_LEVEL2 0)
 # Build lua 5.1
 option(BUILD_VENDORED_LUA OFF)
 set(STRATAGUS_HOST_TOLUAPP "" CACHE FILEPATH "Host tolua++ executable to use when cross compiling with vendored Lua")
-option(BUILD_VENDORED_SDL OFF)
 option(BUILD_VENDORED_MEDIA_LIBS OFF)
-option(DOWNLOAD_FREEPATS OFF)
+option(BUILD_VENDORED_SDL "Build pinned SDL3, SDL3_image and SDL3_mixer releases from source" OFF)
 ###############################
 
 project(stratagus)
@@ -501,7 +500,7 @@ set(stratagus_generic_HDRS
 	src/include/results.h
 	src/include/script.h
 	src/include/script_sound.h
-	src/include/sdl2_helper.h
+	src/include/sdl_helper.h
 	src/include/settings.h
 	src/include/sound.h
 	src/include/sound_server.h
@@ -547,6 +546,7 @@ set(stratagus_tests_SRCS
 	tests/stratagus/test_shared_vision.cpp
 	tests/stratagus/test_shared_vision_stress.cpp
 	tests/stratagus/test_resource_cleanup.cpp
+	tests/stratagus/test_sdl3.cpp
 	tests/stratagus/test_trigger.cpp
 	tests/stratagus/test_unitptr.cpp
 	tests/stratagus/test_util.cpp
@@ -651,7 +651,15 @@ if(NOT HAS_17_FS) # Tr
 endif()
 
 if(BUILD_VENDORED_LUA)
+	if(MSVC)
+		# The Lua subproject resets CXX_FLAGS_RELEASE. Keep the runtime
+		# selection out of those flags so it matches the engine.
+		list(APPEND STRATAGUS_EXTERNAL_CMAKE_ARGS -DCMAKE_POLICY_DEFAULT_CMP0091:STRING=NEW)
+	endif()
 	vendored_lua()
+	if(MSVC)
+		list(POP_BACK STRATAGUS_EXTERNAL_CMAKE_ARGS)
+	endif()
 	if(CMAKE_CROSSCOMPILING AND STRATAGUS_HOST_TOLUAPP)
 		set(TOLUA++_APP "${STRATAGUS_HOST_TOLUAPP}")
 	endif()
@@ -660,8 +668,12 @@ else()
 	find_package(Tolua++ REQUIRED)
 endif()
 
+if(BUILD_VENDORED_SDL)
+	set(BUILD_VENDORED_MEDIA_LIBS ON)
+endif()
+
 if(BUILD_VENDORED_MEDIA_LIBS)
-	vendored_zlib()
+	include(cmake/StratagusZlib.cmake)
 	vendored_png()
 	vendored_bzip2()
 	vendored_oggvorbis()
@@ -674,21 +686,34 @@ else()
 	find_package(Theora)
 endif()
 
-if (BUILD_VENDORED_SDL)
-	vendored_sdl()
-	vendored_sdl_mixer()
-	vendored_sdl_image()
-
-	if(DOWNLOAD_FREEPATS)
-		vendored_freepats()
-		vendored_unsf()
-		add_dependencies(SDL2_mixer freepats unsf)
+# The dependency submodule builds static archives with ExternalProject.
+# Ninja requires a producing rule for each archive on the link line, even
+# when the target already depends on the corresponding external project.
+if(CMAKE_GENERATOR MATCHES "Ninja")
+	function(stratagus_external_archives target)
+		set(archives ${ARGN})
+		list(REMOVE_DUPLICATES archives)
+		ExternalProject_Add_Step(${target} archives
+			DEPENDEES build
+			DEPENDERS install
+			BYPRODUCTS ${archives})
+	endfunction()
+	if(BUILD_VENDORED_LUA)
+		stratagus_external_archives(lua ${LUA_LIBRARIES} ${TOLUA++_LIBRARY})
 	endif()
-else()
-	find_package(SDL2 REQUIRED)
-	find_package(SDL2_mixer REQUIRED)
-	find_package(SDL2_image REQUIRED)
+	if(BUILD_VENDORED_MEDIA_LIBS)
+		stratagus_external_archives(zlib ${ZLIB_LIBRARIES})
+		list(GET PNG_LIBRARY 0 png_archive)
+		stratagus_external_archives(png ${png_archive})
+		stratagus_external_archives(bzip2 ${BZIP2_LIBRARIES})
+		stratagus_external_archives(ogg ${OGG_LIBRARY})
+		set(vorbis_archives ${VORBIS_LIBRARY})
+		list(REMOVE_ITEM vorbis_archives ${OGG_LIBRARY})
+		stratagus_external_archives(vorbis ${vorbis_archives})
+	endif()
 endif()
+
+include(cmake/StratagusSDL3.cmake)
 
 find_package(OpenMP)
 
@@ -707,7 +732,7 @@ include(CheckTypeSize)
 include(CheckFunctionExists)
 include(CheckSymbolExists)
 
-vendored_guisan()
+include(cmake/StratagusGuisan.cmake)
 
 # Windows RC compiler definitions
 
@@ -759,20 +784,11 @@ else()
 	set(PIXMAPSDIRABS "${PIXMAPSDIR}")
 endif()
 
-if (WIN32)
-	if(MINGW)
-		set(SDL2_LIBRARY mingw32 ${SDL2main_LIBRARY} ${SDL2_LIBRARY})
-	else()
-		set(SDL2_LIBRARY ${SDL2main_LIBRARY} ${SDL2_LIBRARY})
-	endif()
-	message(${SDL2_LIBRARY})
-endif()
-
 # Stratagus definitions
 
 add_definitions(-DUSE_ZLIB -DPIXMAPS=\"${PIXMAPSDIRABS}\")
-include_directories(SYSTEM ${LUA_INCLUDE_DIR} ${SDL2_INCLUDE_DIR} ${SDL2_MIXER_INCLUDE_DIRS} ${SDL2_IMAGE_INCLUDE_DIRS} ${TOLUA++_INCLUDE_DIR} ${ZLIB_INCLUDE_DIR} ${PNG_INCLUDE_DIR})
-set(stratagus_LIBS ${stratagus_LIBS} ${LUA_LIBRARIES} ${SDL2_LIBRARY} ${SDL2_MIXER_LIBRARIES} ${SDL2_IMAGE_LIBRARIES} ${TOLUA++_LIBRARY} ${ZLIB_LIBRARIES} ${PNG_LIBRARY})
+include_directories(SYSTEM ${LUA_INCLUDE_DIR} ${TOLUA++_INCLUDE_DIR} ${ZLIB_INCLUDE_DIR} ${PNG_INCLUDE_DIR})
+set(stratagus_LIBS ${stratagus_LIBS} ${LUA_LIBRARIES} SDL3::SDL3 SDL3_mixer::SDL3_mixer SDL3_image::SDL3_image ${TOLUA++_LIBRARY} ${ZLIB_LIBRARIES} ${PNG_LIBRARY})
 
 if(WIN32 AND NOT ENABLE_STDIO_REDIRECT)
 	add_definitions(-DNO_STDIO_REDIRECT)
@@ -828,7 +844,6 @@ endif()
 
 if(APPLE)
 	add_definitions(-DUSE_MAC)
-	set(SDL2_LIBRARY ${SDL2_LIBRARY} SDL2main)
 endif()
 
 if(BSD)
@@ -1146,6 +1161,23 @@ if(WITH_OPENMP AND OpenMP_CXX_FOUND)
 	endif()
 endif()
 
+# Stage the shared SDL runtimes before test discovery, including when
+# building the test executable on its own. Static builds need no DLLs.
+function(stratagus_copy_sdl_runtime target)
+	if(WIN32)
+		foreach(lib IN ITEMS SDL3::SDL3 SDL3_mixer::SDL3_mixer SDL3_image::SDL3_image)
+			get_target_property(kind ${lib} TYPE)
+			if(kind STREQUAL "SHARED_LIBRARY")
+				add_custom_command(TARGET ${target} POST_BUILD
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different
+					        "$<TARGET_FILE:${lib}>" "$<TARGET_FILE_DIR:${target}>"
+					VERBATIM)
+			endif()
+		endforeach()
+	endif()
+endfunction()
+stratagus_copy_sdl_runtime(stratagus)
+
 include(CTest)
 if(BUILD_TESTING)
 	set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/third-party/doctest/scripts/cmake")
@@ -1156,6 +1188,7 @@ if(BUILD_TESTING)
 
 	add_executable(stratagus_tests ${stratagus_tests_SRCS})
 	target_link_libraries(stratagus_tests PUBLIC stratagus_lib doctest)
+	stratagus_copy_sdl_runtime(stratagus_tests)
 	doctest_discover_tests(stratagus_tests)
 endif()
 
@@ -1177,31 +1210,15 @@ if(WIN32)
 		target_link_options(stratagus_lib PUBLIC "$<$<CONFIG:Release>:/DEBUG>")
 		target_link_options(stratagus_lib PUBLIC "$<$<CONFIG:Release>:/OPT:REF>")
 		target_link_options(stratagus_lib PUBLIC "$<$<CONFIG:Release>:/OPT:ICF>")
-		set_target_properties(stratagus PROPERTIES LINK_FLAGS "${LINK_FLAGS} -lSDL2main")
 	endif()
 	set(CMAKE_EXE_LINKER_FLAGS_PROFILE "${CMAKE_EXE_LINKER_FLAGS}")
 endif()
 if(APPLE)
-	set_target_properties(stratagus PROPERTIES LINK_FLAGS "${LINK_FLAGS} ${SDL2main_LIBRARY}")
 	set(CMAKE_EXE_LINKER_FLAGS_PROFILE "${CMAKE_EXE_LINKER_FLAGS}")
 endif()
 
 if(BUILD_VENDORED_LUA)
 	add_dependencies(stratagus_lib lua)
-endif()
-
-if(BUILD_VENDORED_SDL)
-	set(BUILD_VENDORED_MEDIA_LIBS ON)
-	if (MSVC)
-		add_definitions(-DBUILD_VENDORED_SDL)
-		set_target_properties(stratagus_lib PROPERTIES LINK_FLAGS "${LINK_FLAGS}")
-	endif()
-	add_dependencies(stratagus_lib SDL2)
-	add_dependencies(stratagus_lib SDL2_image)
-	add_dependencies(stratagus_lib SDL2_mixer)
-	if(APPLE)
-		set_target_properties(stratagus PROPERTIES LINK_FLAGS "${LINK_FLAGS} -ObjC -framework AppKit -framework Carbon -framework AudioToolbox -framework Cocoa -framework CoreAudio -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework CoreHaptics -framework GameController -framework ForceFeedback -framework IOKit -framework Metal -liconv")
-	endif()
 endif()
 
 if(BUILD_VENDORED_MEDIA_LIBS)

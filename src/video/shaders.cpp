@@ -36,13 +36,14 @@
 #include "script.h"
 #include "video.h"
 
-#include <SDL_opengl.h>
-#include <SDL_opengl_glext.h>
+#include <SDL3/SDL_opengl.h>
+#include <SDL3/SDL_opengl_glext.h>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <vector>
 
 // Avoiding the use of GLEW or some extensions handler
 PFNGLCREATESHADERPROC glCreateShader;
@@ -54,14 +55,14 @@ PFNGLDELETESHADERPROC glDeleteShader;
 PFNGLATTACHSHADERPROC glAttachShader;
 PFNGLCREATEPROGRAMPROC glCreateProgram;
 PFNGLLINKPROGRAMPROC glLinkProgram;
-PFNGLVALIDATEPROGRAMPROC glValidateProgram;
+PFNGLDELETEPROGRAMPROC glDeleteProgram;
+PFNGLBINDATTRIBLOCATIONPROC glBindAttribLocation;
 PFNGLGETPROGRAMIVPROC glGetProgramiv;
 PFNGLGETPROGRAMINFOLOGPROC glGetProgramInfoLog;
 PFNGLUSEPROGRAMPROC glUseProgram;
 
 PFNGLGETUNIFORMLOCATIONPROC glGetUniformLocation;
 PFNGLUNIFORM1IPROC glUniform1i;
-PFNGLUNIFORM1FPROC glUniform1f;
 PFNGLUNIFORM2FPROC glUniform2f;
 PFNGLUNIFORMMATRIX4FVPROC glUniformMatrix4fv;
 
@@ -79,26 +80,12 @@ void (CCONV *lazyGlEnd)(void);
 void (CCONV *lazyGlTexCoord2f)(GLfloat, GLfloat);
 void (CCONV *lazyGlVertex2f)(GLfloat, GLfloat);
 void (CCONV *lazyGlGetIntegerv)(GLenum, GLint*);
-void (CCONV *lazyGlGetFloatv)(GLenum, GLfloat*);
 void (CCONV *lazyGlViewport)(GLint, GLint, GLsizei, GLsizei);
-void (CCONV *lazyGlMatrixMode)(GLenum);
-void (CCONV *lazyGlLoadIdentity)(void);
-void (CCONV *lazyGlOrtho)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble);
-
-static const int MAX_SHADERS = 128;
-static GLuint shaderPrograms[MAX_SHADERS + 1] = { (GLuint) 0 };
-static const char* shaderNames[MAX_SHADERS + 1] = { nullptr };
-static char shadersLoaded = -1;
-#define canUseShaders (shadersLoaded == 1)
-#define shadersAreInitialized (shadersLoaded != -1)
-#define setCanUseShaders(x) (shadersLoaded = (x ? 1 : 0))
-static int currentShaderIdx = 0;
+void (CCONV *lazyGlBindTexture)(GLenum, GLuint);
+PFNGLACTIVETEXTUREPROC lazyGlActiveTexture;
 
 static std::regex invalidQuoteReplaceRegex("\"([a-zA-Z0-9 -\\.]+)\"");
 
-const char* none =
-#include "./shaders/noshader.glsl"
-;
 const char* CRT =
 #include "./shaders/crt.glsl"
 ;
@@ -167,8 +154,8 @@ static GLuint compileProgramSource(std::string source) {
 		// Associate shader with program
 		glAttachShader(programId, vtxShaderId);
 		glAttachShader(programId, fragShaderId);
+		glBindAttribLocation(programId, 0, "VertexCoord");
 		glLinkProgram(programId);
-		glValidateProgram(programId);
 
 		// Check the status of the compile/link
 		GLint logLen;
@@ -179,6 +166,12 @@ static GLuint compileProgramSource(std::string source) {
 			glGetProgramInfoLog(programId, logLen, &logLen, log);
 			std::cout << "Prog Info Log: " << std::endl << log << std::endl;
 			free(log);
+		}
+		GLint linked = GL_FALSE;
+		glGetProgramiv(programId, GL_LINK_STATUS, &linked);
+		if (!linked) {
+			glDeleteProgram(programId);
+			programId = 0;
 		}
 	}
 	if(vtxShaderId) {
@@ -199,214 +192,95 @@ static GLuint compileProgram(const fs::path &shaderFile)
 	return compileProgramSource(source);
 }
 
-static int loadShaders() {
-	int numShdr = 0;
+// Discover filters at startup, but leave the GL compiler idle until a
+// filter is selected. Ordinary OpenGL presentation needs no custom program.
+struct Filter
+{
+	std::string name;
+	const char *source = nullptr;
+	fs::path file;
+	GLuint program = 0;
+};
 
-#define COMPILE_BUILTIN_SHADER(name)									\
-	std::cout << "[Shaders] Compiling shader: " #name << std::endl;		\
-	shaderPrograms[numShdr] = compileProgramSource(std::string(name));	\
-	shaderNames[numShdr] = #name ;										\
-	if (shaderPrograms[numShdr] != 0) {									\
-		numShdr++;														\
-	}
-	COMPILE_BUILTIN_SHADER(none);
-	COMPILE_BUILTIN_SHADER(xBRZ);
-	COMPILE_BUILTIN_SHADER(CRT);
-	COMPILE_BUILTIN_SHADER(VHS);
-#undef COMPILE_BUILTIN_SHADER
+static std::vector<Filter> filters;
+static size_t currentShaderIdx = 0;
 
-	fs::path shaderPath(StratagusLibPath);
-	shaderPath /= "shaders";
-#ifdef _WIN32
-	TCHAR *cShaderPath;
-#ifdef UNICODE
-	const int fullpathsize = ExpandEnvironmentStrings(shaderPath.wstring().c_str(), nullptr, 0);
-	auto shaderPathStr = shaderPath.wstring();
-#else
-	const int fullpathsize = ExpandEnvironmentStrings(shaderPath.string().c_str(), nullptr, 0);
-	auto shaderPathStr = shaderPath.string();
-#endif
-	cShaderPath = (TCHAR*)calloc(fullpathsize + 1, sizeof(TCHAR));
-	ExpandEnvironmentStrings(shaderPathStr.c_str(), cShaderPath, fullpathsize);
-	shaderPath = cShaderPath;
-#endif
-	for (const auto& flp : ReadDataDirectory(shaderPath)) {
-		if (flp.name.extension() == ".glsl") {
-			GLuint program = compileProgram(shaderPath / flp.name);
-			if (program) {
-				shaderPrograms[numShdr] = program;
-				shaderNames[numShdr] = strdup(flp.name.string().c_str());
-				numShdr += 1;
-				if (numShdr >= MAX_SHADERS) {
-					break;
-				}
-			}
+static void FindShaders()
+{
+	filters = {{"none"}, {"xBRZ", xBRZ}, {"CRT", CRT}, {"VHS", VHS}};
+	const fs::path shaderPath = fs::path(StratagusLibPath) / "shaders";
+	for (const auto &entry : ReadDataDirectory(shaderPath)) {
+		if (entry.name.extension() == ".glsl") {
+			filters.push_back({entry.name.string(), nullptr, shaderPath / entry.name});
 		}
 	}
-
-	return numShdr;
 }
 
-// caches that don't change for a shader program
-static int LastShaderIndex = -1;
-static GLuint ShaderProgram;
-static GLint Texture;
-static GLint MVPMatrix;
-static GLint FrameDirection;
-static GLint FrameCount;
-static GLint OutputSize;
-static GLint TextureSize;
-static GLint InputSize;
-static GLint TexCoord;
-// caches that don't change for a window size
-static int RecacheCount = 0; // recache multiple times - races!
-extern uint8_t SizeChangeCounter; // from sdl.cpp
-static uint16_t LastSizeVersion = -1;
-static int LastVideoWidth = -1;
-static int LastVideoHeight = -1;
-static double LastVideoVerticalPixelSize = -1.0;
-static int DrawableWidth;
-static int DrawableHeight;
-static int XBorder;
-static int YBorder;
-static GLfloat modelview[4 * 4];
-static GLfloat projection[4 * 4];
-static GLfloat matrix[4 * 4] = {0.0f};
-
-static bool RenderWithShaderInternal(SDL_Renderer *renderer, SDL_Window* win, SDL_Texture* backBuffer);
-
-// keep this function small, so the compiler can inline it
-bool RenderWithShader(SDL_Renderer *renderer, SDL_Window* win, SDL_Texture* backBuffer) {
-	if (!canUseShaders || currentShaderIdx == 0) {
+bool RenderWithShader(SDL_Renderer *renderer, SDL_Window *window, SDL_Texture *texture)
+{
+	if (currentShaderIdx == 0) {
 		return false;
 	}
-	return RenderWithShaderInternal(renderer, win, backBuffer);
-}
-
-static bool RenderWithShaderInternal(SDL_Renderer *renderer, SDL_Window* win, SDL_Texture* backBuffer) {
-	GLint oldProgramId;
-	// Detach the texture
-	SDL_SetRenderTarget(renderer, nullptr);
-	SDL_RenderClear(renderer);
-
-	SDL_GL_BindTexture(backBuffer, nullptr, nullptr);
-	if (LastShaderIndex != currentShaderIdx) {
-		LastShaderIndex = currentShaderIdx;
-		// force to recalculate everything based on size, too
-		LastSizeVersion = -1;
-
-		ShaderProgram = shaderPrograms[currentShaderIdx];
-		if (ShaderProgram != 0) {
-			// These are the default uniforms and attrs for glsl converted libretro shaders
-			Texture = glGetUniformLocation(ShaderProgram, "Texture");
-			MVPMatrix = glGetUniformLocation(ShaderProgram, "MVPMatrix");
-			FrameDirection = glGetUniformLocation(ShaderProgram, "FrameDirection");
-			FrameCount = glGetUniformLocation(ShaderProgram, "FrameCount");
-			OutputSize = glGetUniformLocation(ShaderProgram, "OutputSize");
-			TextureSize = glGetUniformLocation(ShaderProgram, "TextureSize");
-			InputSize = glGetUniformLocation(ShaderProgram, "InputSize");
-			// (timfel): If I manually set the VertexCoord, it's wrong? But I have to set TexCoord? no idea...
-			// VertexCoord = glGetAttribLocation(ShaderProgram, "VertexCoord");
-			TexCoord = glGetAttribLocation(ShaderProgram, "TexCoord");
-		}
-
-		// the texture is always 0, never changes
-		glUniform1i(Texture, 0);
-		glUniform1f(FrameDirection, 1);
-		glUniform1f(FrameCount, 1);
+	const GLuint program = filters[currentShaderIdx].program;
+	const auto props = SDL_GetTextureProperties(texture);
+	const auto target = SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_OPENGL_TEXTURE_TARGET_NUMBER, 0);
+	const auto name = SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_OPENGL_TEXTURE_NUMBER, 0);
+	SDL_FRect viewport;
+	int width, height;
+	if (!program || !name || target != GL_TEXTURE_2D
+	    || !SDL_GetRenderLogicalPresentationRect(renderer, &viewport)
+	    || !SDL_GetWindowSizeInPixels(window, &width, &height)
+	    || viewport.w <= 0 || viewport.h <= 0
+	    || !SDL_RenderClear(renderer) || !SDL_FlushRenderer(renderer)
+	    || !SDL_GL_GetCurrentContext()) {
+		return false;
 	}
 
-	if (ShaderProgram != 0) {
-		lazyGlGetIntegerv(GL_CURRENT_PROGRAM, &oldProgramId);
-		glUseProgram(ShaderProgram);
-	}
+	// SDL3 exposes native texture properties instead of SDL_GL_BindTexture.
+	// Flush before borrowing the GL context and restore the previous bindings.
+	GLint oldProgram, oldUnit, oldTexture, oldViewport[4];
+	lazyGlGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+	lazyGlGetIntegerv(GL_VIEWPORT, oldViewport);
+	lazyGlGetIntegerv(GL_ACTIVE_TEXTURE, &oldUnit);
+	lazyGlActiveTexture(GL_TEXTURE0);
+	lazyGlGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture);
+	lazyGlBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(name));
+	lazyGlViewport(static_cast<GLint>(viewport.x), static_cast<GLint>(height - viewport.y - viewport.h),
+	               static_cast<GLsizei>(viewport.w), static_cast<GLsizei>(viewport.h));
 
-	if (RecacheCount > 0 || LastSizeVersion != SizeChangeCounter || LastVideoWidth != Video.Width || LastVideoHeight != Video.Height || LastVideoVerticalPixelSize != Video.VerticalPixelSize) {
-		if (RecacheCount == 0) {
-			RecacheCount = 60;
-		} else {
-			RecacheCount--;
+	glUseProgram(program);
+	glUniform1i(glGetUniformLocation(program, "Texture"), 0);
+	glUniform1i(glGetUniformLocation(program, "FrameDirection"), 1);
+	glUniform1i(glGetUniformLocation(program, "FrameCount"), static_cast<GLint>(FrameCounter));
+	glUniform2f(glGetUniformLocation(program, "OutputSize"), viewport.w, viewport.h);
+	glUniform2f(glGetUniformLocation(program, "TextureSize"), static_cast<float>(Video.Width), static_cast<float>(Video.Height));
+	glUniform2f(glGetUniformLocation(program, "InputSize"), static_cast<float>(Video.Width), static_cast<float>(Video.Height));
+	// Write a deterministic top-left projection instead of borrowing the
+	// previous SDL draw's transformation matrices.
+	const GLfloat matrix[16] = {2.f / viewport.w, 0, 0, 0, 0, -2.f / viewport.h, 0, 0,
+	                            0, 0, -1, 0, -1, 1, 0, 1};
+	glUniformMatrix4fv(glGetUniformLocation(program, "MVPMatrix"), 1, GL_FALSE, matrix);
+	const auto texCoord = glGetAttribLocation(program, "TexCoord");
+	const auto drawVertex = [texCoord](float x, float y, float u, float v) {
+		if (texCoord >= 0) {
+			glVertexAttrib4f(texCoord, u, v, 0, 1);
 		}
-		LastSizeVersion = SizeChangeCounter;
-		LastVideoWidth = Video.Width;
-		LastVideoHeight = Video.Height;
-		LastVideoVerticalPixelSize = Video.VerticalPixelSize;
+		lazyGlTexCoord2f(u, v);
+		lazyGlVertex2f(x, y);
+	};
+	const auto u = SDL_GetFloatProperty(props, SDL_PROP_TEXTURE_OPENGL_TEX_W_FLOAT, 1.f);
+	const auto v = SDL_GetFloatProperty(props, SDL_PROP_TEXTURE_OPENGL_TEX_H_FLOAT, 1.f);
+	lazyGlBegin(GL_TRIANGLE_STRIP);
+	drawVertex(0, 0, 0, 0);
+	drawVertex(viewport.w, 0, u, 0);
+	drawVertex(0, viewport.h, 0, v);
+	drawVertex(viewport.w, viewport.h, u, v);
+	lazyGlEnd();
 
-		// Window coordinates
-		SDL_GL_GetDrawableSize(win, &DrawableWidth, &DrawableHeight);
-
-		// letterboxing
-		double xScale = (double)DrawableWidth / LastVideoWidth;
-		double yScale = (double)DrawableHeight / (LastVideoHeight * LastVideoVerticalPixelSize);
-		if (xScale > yScale) {
-			xScale = yScale;
-			XBorder = std::floor((DrawableWidth - (LastVideoWidth * yScale)) / 2.0);
-			YBorder = 0;
-			DrawableWidth = LastVideoWidth * yScale;
-		} else {
-			yScale = xScale;
-			xScale = xScale * LastVideoVerticalPixelSize;
-			XBorder = 0;
-			YBorder = std::floor((DrawableHeight - (LastVideoHeight * xScale)) / 2.0);
-			DrawableHeight = LastVideoHeight * xScale;
-		}
-
-		// these uniforms only change with the video size
-		glUniform2f(OutputSize, (float)DrawableWidth, (float)DrawableHeight);
-		glUniform2f(TextureSize, (float)LastVideoWidth, (float)LastVideoHeight);
-		glUniform2f(InputSize, (float)LastVideoWidth, (float)LastVideoHeight);
-
-		lazyGlGetFloatv(GL_MODELVIEW_MATRIX, modelview);
-		lazyGlGetFloatv(GL_PROJECTION_MATRIX, projection);
-		ranges::fill(matrix, 0);
-		for (int i = 0; i < 4; i++) {
-			for(int j = 0; j < 4; j++) {
-				for (int k = 0; k < 4; k++) {
-					matrix[i * 4 + j] += modelview[i * 4 + k] * projection[k * 4 + j];
-				}
-			}
-		}
-		glUniformMatrix4fv(MVPMatrix, 1, GL_FALSE, matrix);
-	}
-
-	const GLfloat minx = 0.0f;
-	const GLfloat miny = 0.0f;
-	const GLfloat maxx = DrawableWidth;
-	const GLfloat maxy = DrawableHeight;
-
-	const GLfloat minu = 0.0f;
-	const GLfloat maxu = 1.0f;
-	const GLfloat minv = 0.0f;
-	const GLfloat maxv = 1.0f;
-
-	lazyGlMatrixMode(GL_PROJECTION);
-	lazyGlLoadIdentity();
-	lazyGlOrtho(0.0f, DrawableWidth, DrawableHeight, 0.0f, 0.0f, 1.0f);
-	lazyGlViewport(XBorder, YBorder, DrawableWidth, DrawableHeight);
-
-	lazyGlBegin(GL_TRIANGLE_STRIP); {
-		glVertexAttrib4f(TexCoord, minu, minv, 0, 0);
-		lazyGlTexCoord2f(minu, minv);
-		lazyGlVertex2f(minx, miny);
-
-		glVertexAttrib4f(TexCoord, maxu, minv, 0, 0);
-		lazyGlTexCoord2f(maxu, minv);
-		lazyGlVertex2f(maxx, miny);
-
-		glVertexAttrib4f(TexCoord, minu, maxv, 0, 0);
-		lazyGlTexCoord2f(minu, maxv);
-		lazyGlVertex2f(minx, maxy);
-
-		glVertexAttrib4f(TexCoord, maxu, maxv, 0, 0);
-		lazyGlTexCoord2f(maxu, maxv);
-		lazyGlVertex2f(maxx, maxy);
-	} lazyGlEnd();
-	// SDL_GL_SwapWindow(win);
-
-	if (ShaderProgram != 0) {
-		glUseProgram(oldProgramId);
-	}
-
+	glUseProgram(oldProgram);
+	lazyGlBindTexture(GL_TEXTURE_2D, oldTexture);
+	lazyGlActiveTexture(oldUnit);
+	lazyGlViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
 	return true;
 }
 
@@ -422,11 +296,10 @@ static bool RenderWithShaderInternal(SDL_Renderer *renderer, SDL_Window* win, SD
 */
 static int CclGetShader(lua_State *l) {
 	LuaCheckArgs(l, 0);
-	const char* shaderName = shaderNames[currentShaderIdx];
-	if (shaderName) {
-		lua_pushstring(l, shaderName);
-	} else {
+	if (filters.empty()) {
 		lua_pushnil(l);
+	} else {
+		lua_pushstring(l, filters[currentShaderIdx].name.c_str());
 	}
 	return 1;
 }
@@ -444,18 +317,24 @@ static int CclGetShader(lua_State *l) {
 static int CclSetShader(lua_State *l) {
 	LuaCheckArgs(l, 1);
 	const std::string_view shaderName = LuaToString(l, 1);
-	for (int i = 0; i < MAX_SHADERS; i++) {
-		const char* n = shaderNames[i];
-		if (n) {
-			if (n == shaderName) {
-				currentShaderIdx = i;
-				std::cout << "SetShader: " << shaderNames[currentShaderIdx] << std::endl;
-				lua_pushboolean(l, 1);
-				return 1;
-			}
-		} else {
-			break;
+	for (size_t i = 0; i < filters.size(); ++i) {
+		auto &filter = filters[i];
+		if (filter.name != shaderName) {
+			continue;
 		}
+		if (i != 0 && !filter.program) {
+			if (!SDL_FlushRenderer(TheRenderer) || !SDL_GL_GetCurrentContext()) {
+				break;
+			}
+			filter.program = filter.source ? compileProgramSource(filter.source) : compileProgram(filter.file);
+			if (!filter.program) {
+				break;
+			}
+		}
+		currentShaderIdx = i;
+		std::cout << "SetShader: " << filter.name << std::endl;
+		lua_pushboolean(l, 1);
+		return 1;
 	}
 	currentShaderIdx = 0;
 	lua_pushboolean(l, 0);
@@ -477,66 +356,57 @@ static int CclSetShader(lua_State *l) {
 static int CclGetShaderNames(lua_State *l) {
 	LuaCheckArgs(l, 0);
 	lua_newtable(l);
-	for (int i = 0; shaderNames[i] != nullptr; i++) {
-		lua_pushstring(l, shaderNames[i]);
+	for (size_t i = 0; i < filters.size(); ++i) {
+		lua_pushstring(l, filters[i].name.c_str());
 		lua_rawseti(l, -2, i + 1);
 	}
 	return 1;
 }
 
-bool LoadShaderExtensions() {
-	if (shadersAreInitialized) {
-		return canUseShaders;
+bool LoadShaderExtensions()
+{
+	glCreateShader = reinterpret_cast<decltype(glCreateShader)>(SDL_GL_GetProcAddress("glCreateShader"));
+	glShaderSource = reinterpret_cast<decltype(glShaderSource)>(SDL_GL_GetProcAddress("glShaderSource"));
+	glCompileShader = reinterpret_cast<decltype(glCompileShader)>(SDL_GL_GetProcAddress("glCompileShader"));
+	glGetShaderiv = reinterpret_cast<decltype(glGetShaderiv)>(SDL_GL_GetProcAddress("glGetShaderiv"));
+	glGetShaderInfoLog = reinterpret_cast<decltype(glGetShaderInfoLog)>(SDL_GL_GetProcAddress("glGetShaderInfoLog"));
+	glDeleteShader = reinterpret_cast<decltype(glDeleteShader)>(SDL_GL_GetProcAddress("glDeleteShader"));
+	glAttachShader = reinterpret_cast<decltype(glAttachShader)>(SDL_GL_GetProcAddress("glAttachShader"));
+	glCreateProgram = reinterpret_cast<decltype(glCreateProgram)>(SDL_GL_GetProcAddress("glCreateProgram"));
+	glLinkProgram = reinterpret_cast<decltype(glLinkProgram)>(SDL_GL_GetProcAddress("glLinkProgram"));
+	glDeleteProgram = reinterpret_cast<decltype(glDeleteProgram)>(SDL_GL_GetProcAddress("glDeleteProgram"));
+	glBindAttribLocation = reinterpret_cast<decltype(glBindAttribLocation)>(SDL_GL_GetProcAddress("glBindAttribLocation"));
+	glGetProgramiv = reinterpret_cast<decltype(glGetProgramiv)>(SDL_GL_GetProcAddress("glGetProgramiv"));
+	glGetProgramInfoLog = reinterpret_cast<decltype(glGetProgramInfoLog)>(SDL_GL_GetProcAddress("glGetProgramInfoLog"));
+	glUseProgram = reinterpret_cast<decltype(glUseProgram)>(SDL_GL_GetProcAddress("glUseProgram"));
+	glGetUniformLocation = reinterpret_cast<decltype(glGetUniformLocation)>(SDL_GL_GetProcAddress("glGetUniformLocation"));
+	glUniform1i = reinterpret_cast<decltype(glUniform1i)>(SDL_GL_GetProcAddress("glUniform1i"));
+	glUniform2f = reinterpret_cast<decltype(glUniform2f)>(SDL_GL_GetProcAddress("glUniform2f"));
+	glUniformMatrix4fv = reinterpret_cast<decltype(glUniformMatrix4fv)>(SDL_GL_GetProcAddress("glUniformMatrix4fv"));
+	glGetAttribLocation = reinterpret_cast<decltype(glGetAttribLocation)>(SDL_GL_GetProcAddress("glGetAttribLocation"));
+	glVertexAttrib4f = reinterpret_cast<decltype(glVertexAttrib4f)>(SDL_GL_GetProcAddress("glVertexAttrib4f"));
+	lazyGlBegin = reinterpret_cast<decltype(lazyGlBegin)>(SDL_GL_GetProcAddress("glBegin"));
+	lazyGlEnd = reinterpret_cast<decltype(lazyGlEnd)>(SDL_GL_GetProcAddress("glEnd"));
+	lazyGlTexCoord2f = reinterpret_cast<decltype(lazyGlTexCoord2f)>(SDL_GL_GetProcAddress("glTexCoord2f"));
+	lazyGlVertex2f = reinterpret_cast<decltype(lazyGlVertex2f)>(SDL_GL_GetProcAddress("glVertex2f"));
+	lazyGlGetIntegerv = reinterpret_cast<decltype(lazyGlGetIntegerv)>(SDL_GL_GetProcAddress("glGetIntegerv"));
+	lazyGlViewport = reinterpret_cast<decltype(lazyGlViewport)>(SDL_GL_GetProcAddress("glViewport"));
+	lazyGlBindTexture = reinterpret_cast<decltype(lazyGlBindTexture)>(SDL_GL_GetProcAddress("glBindTexture"));
+	lazyGlActiveTexture = reinterpret_cast<decltype(lazyGlActiveTexture)>(SDL_GL_GetProcAddress("glActiveTexture"));
+
+	if (glCreateShader && glShaderSource && glCompileShader && glGetShaderiv &&
+	    glGetShaderInfoLog && glDeleteShader && glAttachShader && glCreateProgram &&
+	    glLinkProgram && glDeleteProgram && glBindAttribLocation && glGetProgramiv &&
+	    glGetProgramInfoLog && glUseProgram && glGetUniformLocation && glUniform1i &&
+	    glUniform2f && glUniformMatrix4fv && glGetAttribLocation && glVertexAttrib4f &&
+	    lazyGlBegin && lazyGlEnd && lazyGlTexCoord2f && lazyGlVertex2f &&
+	    lazyGlGetIntegerv && lazyGlViewport && lazyGlBindTexture && lazyGlActiveTexture) {
+		FindShaders();
 	}
-
-	*(void **) (&lazyGlBegin) = SDL_GL_GetProcAddress("glBegin");
-	*(void **) (&lazyGlEnd) = SDL_GL_GetProcAddress("glEnd");
-	*(void **) (&lazyGlTexCoord2f) = SDL_GL_GetProcAddress("glTexCoord2f");
-	*(void **) (&lazyGlVertex2f) = SDL_GL_GetProcAddress("glVertex2f");
-	*(void **) (&lazyGlGetIntegerv) = SDL_GL_GetProcAddress("glGetIntegerv");
-	*(void **) (&lazyGlGetFloatv) = SDL_GL_GetProcAddress("glGetFloatv");
-	*(void **) (&lazyGlViewport) = SDL_GL_GetProcAddress("glViewport");
-	*(void **) (&lazyGlMatrixMode) = SDL_GL_GetProcAddress("glMatrixMode");
-	*(void **) (&lazyGlOrtho) = SDL_GL_GetProcAddress("glOrtho");
-	*(void **) (&lazyGlLoadIdentity) = SDL_GL_GetProcAddress("glLoadIdentity");
-
-	glCreateShader = (PFNGLCREATESHADERPROC)SDL_GL_GetProcAddress("glCreateShader");
-	glShaderSource = (PFNGLSHADERSOURCEPROC)SDL_GL_GetProcAddress("glShaderSource");
-	glCompileShader = (PFNGLCOMPILESHADERPROC)SDL_GL_GetProcAddress("glCompileShader");
-	glGetShaderiv = (PFNGLGETSHADERIVPROC)SDL_GL_GetProcAddress("glGetShaderiv");
-	glGetShaderInfoLog = (PFNGLGETSHADERINFOLOGPROC)SDL_GL_GetProcAddress("glGetShaderInfoLog");
-	glDeleteShader = (PFNGLDELETESHADERPROC)SDL_GL_GetProcAddress("glDeleteShader");
-	glAttachShader = (PFNGLATTACHSHADERPROC)SDL_GL_GetProcAddress("glAttachShader");
-	glCreateProgram = (PFNGLCREATEPROGRAMPROC)SDL_GL_GetProcAddress("glCreateProgram");
-	glLinkProgram = (PFNGLLINKPROGRAMPROC)SDL_GL_GetProcAddress("glLinkProgram");
-	glValidateProgram = (PFNGLVALIDATEPROGRAMPROC)SDL_GL_GetProcAddress("glValidateProgram");
-	glGetProgramiv = (PFNGLGETPROGRAMIVPROC)SDL_GL_GetProcAddress("glGetProgramiv");
-	glGetProgramInfoLog = (PFNGLGETPROGRAMINFOLOGPROC)SDL_GL_GetProcAddress("glGetProgramInfoLog");
-	glUseProgram = (PFNGLUSEPROGRAMPROC)SDL_GL_GetProcAddress("glUseProgram");
-	glGetUniformLocation = (PFNGLGETUNIFORMLOCATIONPROC)SDL_GL_GetProcAddress("glGetUniformLocation");
-	glUniform1i = (PFNGLUNIFORM1IPROC)SDL_GL_GetProcAddress("glUniform1i");
-	glUniform1f = (PFNGLUNIFORM1FPROC)SDL_GL_GetProcAddress("glUniform1f");
-	glUniform2f = (PFNGLUNIFORM2FPROC)SDL_GL_GetProcAddress("glUniform2f");
-	glUniformMatrix4fv = (PFNGLUNIFORMMATRIX4FVPROC)SDL_GL_GetProcAddress("glUniformMatrix4fv");
-	glGetAttribLocation = (PFNGLGETATTRIBLOCATIONPROC)SDL_GL_GetProcAddress("glGetAttribLocation");
-	glVertexAttrib4f = (PFNGLVERTEXATTRIB4FPROC)SDL_GL_GetProcAddress("glVertexAttrib4f");
-
-	if (lazyGlBegin && lazyGlEnd && lazyGlTexCoord2f && lazyGlVertex2f && lazyGlGetIntegerv &&
-		glCreateShader && glShaderSource && glCompileShader && glGetShaderiv &&
-		glGetShaderInfoLog && glDeleteShader && glAttachShader && glCreateProgram &&
-		glLinkProgram && glValidateProgram && glGetProgramiv && glGetProgramInfoLog &&
-		glUseProgram && glGetUniformLocation && glUniform1i && glUniform1f && glUniform2f &&
-		glUniformMatrix4fv && glGetAttribLocation && glVertexAttrib4f) {
-		setCanUseShaders(loadShaders() > 0);
-	} else {
-		setCanUseShaders(false);
-	}
-
 	lua_register(Lua, "GetShaderNames", CclGetShaderNames);
 	lua_register(Lua, "GetShader", CclGetShader);
 	lua_register(Lua, "SetShader", CclSetShader);
-
-	return canUseShaders;
+	return !filters.empty();
 }
 
 #endif

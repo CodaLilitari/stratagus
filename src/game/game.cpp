@@ -75,7 +75,7 @@
 #include "video.h"
 
 #include <memory>
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 
 extern void CleanGame();
 
@@ -225,9 +225,7 @@ static void LoadStratagusMap(const fs::path &smpdir, const fs::path &mapname)
 static void WriteMapPreview(const fs::path &mapname, CMap &map)
 {
 	const int rectSize = 5; // size of rectange used for player start spots
-	const SDL_PixelFormat *fmt = MinimapSurface->format;
-	SDL_Surface *preview = SDL_CreateRGBSurface(SDL_SWSURFACE,
-												UI.Minimap.W, UI.Minimap.H, 32, fmt->Rmask, fmt->Gmask, fmt->Bmask, 0);
+	SDL_Surface *preview = SDL_CreateSurface(UI.Minimap.W, UI.Minimap.H, MinimapSurface->format);
 	SDL_BlitSurface(MinimapSurface, nullptr, preview, nullptr);
 
 	SDL_LockSurface(preview);
@@ -238,13 +236,13 @@ static void WriteMapPreview(const fs::path &mapname, CMap &map)
 			rect.x = Players[i].StartPos.x * UI.Minimap.W / map.Info.MapWidth - rectSize / 2;
 			rect.y = Players[i].StartPos.y * UI.Minimap.H / map.Info.MapHeight - rectSize / 2;
 			rect.w = rect.h = rectSize;
-			SDL_FillRect(preview, &rect, Players[i].Color);
+			SDL_FillSurfaceRect(preview, &rect, Players[i].Color);
 		}
 	}
 
 	SDL_UnlockSurface(preview);
 	IMG_SavePNG(preview, mapname.string().c_str());
-	SDL_FreeSurface(preview);
+	SDL_DestroySurface(preview);
 }
 
 std::string PlayerTypeNames[static_cast<int>(PlayerTypes::PlayerRescueActive) + 1] = {

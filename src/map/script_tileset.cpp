@@ -41,7 +41,7 @@
 #include "tile.h"
 #include "video.h"
 
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -1061,7 +1061,7 @@ void CTilesetGraphicGenerator::removeColors(lua_State *luaStack, sequence_of_ima
 
 	uint32_t colorKey = 0;
 	if (!images.empty()) {
-		SDL_GetColorKey(images[0].get(), &colorKey);
+		SDL_GetSurfaceColorKey(images[0].get(), &colorKey);
 	}
 
 	for (auto &image : images) {
@@ -1069,11 +1069,11 @@ void CTilesetGraphicGenerator::removeColors(lua_State *luaStack, sequence_of_ima
 		SDL_Surface *const imgSurface { image.get() };
 		const size_t pixelsNum = imgSurface->w * imgSurface->h;
 		for (size_t pixel = 0; pixel < pixelsNum; pixel++) {
-			void *const pixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * imgSurface->format->BytesPerPixel);
-			if (checkPixel(pixelPos, colors, imgSurface->format->BytesPerPixel)) {
-				if (!except) removePixel(pixelPos, colorKey, imgSurface->format->BytesPerPixel);
+			void *const pixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * SDL_BYTESPERPIXEL(imgSurface->format));
+			if (checkPixel(pixelPos, colors, SDL_BYTESPERPIXEL(imgSurface->format))) {
+				if (!except) removePixel(pixelPos, colorKey, SDL_BYTESPERPIXEL(imgSurface->format));
 			} else if (except) {
-				removePixel(pixelPos, colorKey, imgSurface->format->BytesPerPixel);
+				removePixel(pixelPos, colorKey, SDL_BYTESPERPIXEL(imgSurface->format));
 			}
 		}
 	}
@@ -1099,9 +1099,9 @@ void CTilesetGraphicGenerator::shiftIndexedColors(lua_State *luaStack, sequence_
 		SDL_Surface *const imgSurface { image.get() };
 		const size_t pixelsNum = imgSurface->w * imgSurface->h;
 		for (size_t pixel = 0; pixel < pixelsNum; pixel++) {
-			void *const pixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * imgSurface->format->BytesPerPixel);
-			if (checkPixel(pixelPos, colors, imgSurface->format->BytesPerPixel)) {
-				shiftIndexedColor(pixelPos, shift, imgSurface->format->BytesPerPixel);
+			void *const pixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * SDL_BYTESPERPIXEL(imgSurface->format));
+			if (checkPixel(pixelPos, colors, SDL_BYTESPERPIXEL(imgSurface->format))) {
+				shiftIndexedColor(pixelPos, shift, SDL_BYTESPERPIXEL(imgSurface->format));
 			}
 		}
 	}
@@ -1138,7 +1138,7 @@ void CTilesetGraphicGenerator::flipImages(lua_State *luaStack, sequence_of_image
 		LuaError(luaStack, "Wrong modifier argument");
 	}
 	uint32_t colorKey = 0;
-	SDL_GetColorKey(images[0].get(), &colorKey);
+	SDL_GetSurfaceColorKey(images[0].get(), &colorKey);
 
 	std::vector<uint32_t> flippedImage(images[0].get()->w * images[0].get()->h);
 
@@ -1153,14 +1153,14 @@ void CTilesetGraphicGenerator::flipImages(lua_State *luaStack, sequence_of_image
 		for (ySrc = 0, rySrc = imgSurface->h - 1; ySrc < imgSurface->h; ySrc++, rySrc--) {
 			for (xSrc = 0, rxSrc = imgSurface->w - 1; xSrc < imgSurface->w; xSrc++, rxSrc--) {
 				const size_t pixel = xSrc + ySrc * imgSurface->w;
-				void *const srcPixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * imgSurface->format->BytesPerPixel);
-				flippedImage[xDst + yDst * imgSurface->w] = getPixel(srcPixelPos, imgSurface->format->BytesPerPixel);
+				void *const srcPixelPos = reinterpret_cast<void *>(uintptr_t(imgSurface->pixels) + pixel * SDL_BYTESPERPIXEL(imgSurface->format));
+				flippedImage[xDst + yDst * imgSurface->w] = getPixel(srcPixelPos, SDL_BYTESPERPIXEL(imgSurface->format));
 			}
 		}
 		uintptr_t dstPixelPos = uintptr_t(imgSurface->pixels);
 		for (auto pixel : flippedImage) {
-			setPixel(reinterpret_cast<void *>(dstPixelPos), pixel, imgSurface->format->BytesPerPixel);
-			dstPixelPos += imgSurface->format->BytesPerPixel;
+			setPixel(reinterpret_cast<void *>(dstPixelPos), pixel, SDL_BYTESPERPIXEL(imgSurface->format));
+			dstPixelPos += SDL_BYTESPERPIXEL(imgSurface->format);
 		}
 	}
 }
@@ -1203,11 +1203,11 @@ void CTilesetGraphicGenerator::composeByChromaKey(lua_State *luaStack, sequence_
 
 		const size_t pixelsNum = dstImgSurface->w * dstImgSurface->h;
 		for (size_t pixel = 0; pixel < pixelsNum; pixel++) {
-			void *const dstPixelPos = reinterpret_cast<void *>(uintptr_t(dstImgSurface->pixels) + pixel * dstImgSurface->format->BytesPerPixel);
-			void *const srcPixelPos = reinterpret_cast<void *>(uintptr_t(srcImgSurface->pixels) + pixel * dstImgSurface->format->BytesPerPixel);
+			void *const dstPixelPos = reinterpret_cast<void *>(uintptr_t(dstImgSurface->pixels) + pixel * SDL_BYTESPERPIXEL(dstImgSurface->format));
+			void *const srcPixelPos = reinterpret_cast<void *>(uintptr_t(srcImgSurface->pixels) + pixel * SDL_BYTESPERPIXEL(dstImgSurface->format));
 
-			if (checkPixel(dstPixelPos, colors, dstImgSurface->format->BytesPerPixel)) {
-				setPixel(dstPixelPos, getPixel(srcPixelPos, srcImgSurface->format->BytesPerPixel), dstImgSurface->format->BytesPerPixel);
+			if (checkPixel(dstPixelPos, colors, SDL_BYTESPERPIXEL(dstImgSurface->format))) {
+				setPixel(dstPixelPos, getPixel(srcPixelPos, SDL_BYTESPERPIXEL(srcImgSurface->format)), SDL_BYTESPERPIXEL(dstImgSurface->format));
 			}
 		}
 		srcImgIdx++;
@@ -1290,24 +1290,17 @@ void CTilesetGraphicGenerator::parseModifier(lua_State *luaStack, const int argP
 **
 **	@return	generated image
 **/
-sdl2::SurfacePtr CTilesetGraphicGenerator::newBlankImage() const
+sdl::SurfacePtr CTilesetGraphicGenerator::newBlankImage() const
 {
-	const SDL_PixelFormat *format = SrcTilesetGraphic->getSurface()->format;
-
-	sdl2::SurfacePtr blankImg{SDL_CreateRGBSurface(SrcTilesetGraphic->getSurface()->flags,
-	                                               SrcTileset->getPixelTileSize().x,
-	                                               SrcTileset->getPixelTileSize().y,
-	                                               format->BitsPerPixel,
-	                                               format->Rmask,
-	                                               format->Gmask,
-	                                               format->Bmask,
-	                                               format->Amask)};
-	uint32_t colorKey = 0;
-	if (!SDL_GetColorKey(SrcTilesetGraphic->getSurface(), &colorKey)) {
-		SDL_SetColorKey(blankImg.get(), SDL_TRUE, colorKey);
+	auto *source = SrcTilesetGraphic->getSurface();
+	const auto size = SrcTileset->getPixelTileSize();
+	sdl::SurfacePtr blankImg{SDL_CreateSurface(size.x, size.y, source->format)};
+	if (auto *palette = SDL_GetSurfacePalette(source)) {
+		SDL_SetSurfacePalette(blankImg.get(), palette);
 	}
-	if (format->palette) {
-		SDL_SetSurfacePalette(blankImg.get(), format->palette);
+	uint32_t colorKey = 0;
+	if (SDL_GetSurfaceColorKey(source, &colorKey)) {
+		SDL_SetSurfaceColorKey(blankImg.get(), true, colorKey);
 	}
 	return blankImg;
 }
@@ -1459,7 +1452,7 @@ std::vector<sequence_of_imagesPtrs> CTilesetGraphicGenerator::buildSequences(std
 **	@param	srcSequence		images to overlap
 **	@return					composed image
 **/
-sdl2::SurfacePtr CTilesetGraphicGenerator::composeImage(sequence_of_imagesPtrs &srcSequence) const
+sdl::SurfacePtr CTilesetGraphicGenerator::composeImage(sequence_of_imagesPtrs &srcSequence) const
 {
 	auto dst { newBlankImage() };
 

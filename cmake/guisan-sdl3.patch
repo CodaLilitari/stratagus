@@ -1,0 +1,474 @@
+--- a/include/guisan/sdl/sdl2graphics.hpp
++++ b/include/guisan/sdl/sdl2graphics.hpp
+@@ -57,7 +57,7 @@
+ #ifndef GCN_SDL2GRAPHICS_HPP
+ #define GCN_SDL2GRAPHICS_HPP
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+
+ #include "guisan/color.hpp"
+ #include "guisan/graphics.hpp"
+--- a/include/guisan/sdl/sdlgraphics.hpp
++++ b/include/guisan/sdl/sdlgraphics.hpp
+@@ -57,7 +57,7 @@
+ #ifndef GCN_SDLGRAPHICS_HPP
+ #define GCN_SDLGRAPHICS_HPP
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+
+ #include "guisan/color.hpp"
+ #include "guisan/graphics.hpp"
+--- a/include/guisan/sdl/sdlimage.hpp
++++ b/include/guisan/sdl/sdlimage.hpp
+@@ -57,7 +57,7 @@
+ #ifndef GCN_SDLIMAGE_HPP
+ #define GCN_SDLIMAGE_HPP
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+
+ #include <string>
+
+--- a/include/guisan/sdl/sdlimageloader.hpp
++++ b/include/guisan/sdl/sdlimageloader.hpp
+@@ -60,7 +60,7 @@
+ #include "guisan/imageloader.hpp"
+ #include "guisan/platform.hpp"
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+
+ namespace gcn
+ {
+--- a/include/guisan/sdl/sdlinput.hpp
++++ b/include/guisan/sdl/sdlinput.hpp
+@@ -59,7 +59,7 @@
+
+ #include <queue>
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+
+ #include "guisan/input.hpp"
+ #include "guisan/keyinput.hpp"
+--- a/include/guisan/sdl/sdlpixel.hpp
++++ b/include/guisan/sdl/sdlpixel.hpp
+@@ -57,7 +57,7 @@
+ #ifndef GCN_SDLPIXEL_HPP
+ #define GCN_SDLPIXEL_HPP
+
+-#include "SDL.h"
++#include <SDL3/SDL.h>
+ #include "guisan/color.hpp"
+
+ namespace gcn
+@@ -73,7 +73,7 @@
+      */
+     inline const Color SDLgetPixel(SDL_Surface* surface, int x, int y)
+     {
+-        const int bpp = surface->format->BytesPerPixel;
++        const int bpp = SDL_BYTESPERPIXEL(surface->format);
+
+         SDL_LockSurface(surface);
+
+@@ -101,7 +101,7 @@
+
+         unsigned char r, g, b, a;
+
+-        SDL_GetRGBA(color, surface->format, &r, &g, &b, &a);
++        SDL_GetRGBA(color, SDL_GetPixelFormatDetails(surface->format), SDL_GetSurfacePalette(surface), &r, &g, &b, &a);
+         SDL_UnlockSurface(surface);
+
+         return Color(r, g, b, a);
+@@ -116,13 +116,13 @@
+      */
+     inline void SDLputPixel(SDL_Surface* surface, int x, int y, const Color& color)
+     {
+-        const int bpp = surface->format->BytesPerPixel;
++        const int bpp = SDL_BYTESPERPIXEL(surface->format);
+
+         SDL_LockSurface(surface);
+
+         Uint8* p = reinterpret_cast<Uint8*>(surface->pixels) + y * surface->pitch + x * bpp;
+
+-        Uint32 pixel = SDL_MapRGB(surface->format, color.r, color.g, color.b);
++        Uint32 pixel = SDL_MapSurfaceRGB(surface, color.r, color.g, color.b);
+
+         switch (bpp)
+         {
+@@ -172,7 +172,7 @@
+      * @param a alpha.
+      */
+     inline unsigned short
+-    SDLAlpha16(unsigned short src, unsigned short dst, unsigned char a, const SDL_PixelFormat* f)
++    SDLAlpha16(unsigned short src, unsigned short dst, unsigned char a, const SDL_PixelFormatDetails* f)
+     {
+         unsigned int b = ((src & f->Rmask) * a + (dst & f->Rmask) * (255 - a)) >> 8;
+         unsigned int g = ((src & f->Gmask) * a + (dst & f->Gmask) * (255 - a)) >> 8;
+@@ -203,13 +203,13 @@
+      */
+     inline void SDLputPixelAlpha(SDL_Surface* surface, int x, int y, const Color& color)
+     {
+-        const int bpp = surface->format->BytesPerPixel;
++        const int bpp = SDL_BYTESPERPIXEL(surface->format);
+
+         SDL_LockSurface(surface);
+
+         Uint8* p = reinterpret_cast<Uint8*>(surface->pixels) + y * surface->pitch + x * bpp;
+
+-        Uint32 pixel = SDL_MapRGB(surface->format, color.r, color.g, color.b);
++        Uint32 pixel = SDL_MapSurfaceRGB(surface, color.r, color.g, color.b);
+
+         switch (bpp)
+         {
+@@ -217,7 +217,7 @@
+
+             case 2:
+                 *reinterpret_cast<Uint16*>(p) =
+-                    SDLAlpha16(pixel, *reinterpret_cast<Uint32*>(p), color.a, surface->format);
++                    SDLAlpha16(static_cast<Uint16>(pixel), *reinterpret_cast<Uint16*>(p), color.a, SDL_GetPixelFormatDetails(surface->format));
+                 break;
+
+             case 3:
+--- a/src/sdl/sdlgraphics.cpp
++++ b/src/sdl/sdlgraphics.cpp
+@@ -106,7 +106,7 @@
+         rect.w = carea.width;
+         rect.h = carea.height;
+
+-        SDL_SetClipRect(mTarget, &rect);
++        SDL_SetSurfaceClipRect(mTarget, &rect);
+
+         return result;
+     }
+@@ -127,7 +127,7 @@
+         rect.w = carea.width;
+         rect.h = carea.height;
+
+-        SDL_SetClipRect(mTarget, &rect);
++        SDL_SetSurfaceClipRect(mTarget, &rect);
+     }
+
+     SDL_Surface* SDLGraphics::getTarget() const
+@@ -211,8 +211,8 @@
+             rect.h = area.height;
+
+             const Uint32 color =
+-                SDL_MapRGBA(mTarget->format, mColor.r, mColor.g, mColor.b, mColor.a);
+-            SDL_FillRect(mTarget, &rect, color);
++                SDL_MapSurfaceRGBA(mTarget, mColor.r, mColor.g, mColor.b, mColor.a);
++            SDL_FillSurfaceRect(mTarget, &rect, color);
+         }
+     }
+
+@@ -287,13 +287,13 @@
+             x2 = top.x + top.width - 1;
+         }
+
+-        const int bpp = mTarget->format->BytesPerPixel;
++        const int bpp = SDL_BYTESPERPIXEL(mTarget->format);
+
+         SDL_LockSurface(mTarget);
+
+         Uint8* p = reinterpret_cast<Uint8*>(mTarget->pixels) + y * mTarget->pitch + x1 * bpp;
+
+-        Uint32 pixel = SDL_MapRGB(mTarget->format, mColor.r, mColor.g, mColor.b);
++        Uint32 pixel = SDL_MapSurfaceRGB(mTarget, mColor.r, mColor.g, mColor.b);
+
+         switch (bpp)
+         {
+@@ -404,13 +404,13 @@
+             y2 = top.y + top.height - 1;
+         }
+
+-        const int bpp = mTarget->format->BytesPerPixel;
++        const int bpp = SDL_BYTESPERPIXEL(mTarget->format);
+
+         SDL_LockSurface(mTarget);
+
+         Uint8* p = reinterpret_cast<Uint8*>(mTarget->pixels) + y1 * mTarget->pitch + x * bpp;
+
+-        Uint32 pixel = SDL_MapRGB(mTarget->format, mColor.r, mColor.g, mColor.b);
++        Uint32 pixel = SDL_MapSurfaceRGB(mTarget, mColor.r, mColor.g, mColor.b);
+
+         switch (bpp)
+         {
+--- a/src/sdl/sdlimage.cpp
++++ b/src/sdl/sdlimage.cpp
+@@ -145,11 +145,11 @@
+         int i;
+         bool hasPink = false;
+
+-        unsigned int surfaceMask = SDL_PIXELFORMAT_RGBX8888;
++        SDL_PixelFormat surfaceMask = SDL_PIXELFORMAT_RGBX8888;
+
+         for (i = 0; i < mSurface->w * mSurface->h; ++i)
+         {
+-            if (((unsigned int*)mSurface->pixels)[i] == SDL_MapRGB(mSurface->format, 255, 0, 255))
++            if (((unsigned int*)mSurface->pixels)[i] == SDL_MapSurfaceRGB(mSurface, 255, 0, 255))
+             {
+                 hasPink = true;
+                 break;
+@@ -160,7 +160,7 @@
+         {
+             Uint8 r, g, b, a;
+
+-            SDL_GetRGBA(((unsigned int*)mSurface->pixels)[i], mSurface->format,
++            SDL_GetRGBA(((unsigned int*)mSurface->pixels)[i], SDL_GetPixelFormatDetails(mSurface->format), SDL_GetSurfacePalette(mSurface),
+                         &r, &g, &b, &a);
+
+             if (a != 255)
+@@ -170,8 +170,8 @@
+             }
+         }
+
+-        SDL_Surface* tmp = SDL_ConvertSurfaceFormat(mSurface, surfaceMask, 0);
+-        SDL_FreeSurface(mSurface);
++        SDL_Surface* tmp = SDL_ConvertSurface(mSurface, surfaceMask);
++        SDL_DestroySurface(mSurface);
+         mSurface = nullptr;
+
+         if (tmp == nullptr)
+@@ -181,8 +181,8 @@
+
+         if (hasPink)
+         {
+-            SDL_SetColorKey(tmp, SDL_TRUE,
+-                            SDL_MapRGB(tmp->format,255,0,255));
++            SDL_SetSurfaceColorKey(tmp, true,
++                            SDL_MapSurfaceRGB(tmp,255,0,255));
+         }
+
+         if (surfaceMask == SDL_PIXELFORMAT_RGBA8888)
+@@ -201,7 +201,7 @@
+
+     void SDLImage::free()
+     {
+-        SDL_FreeSurface(mSurface);
++        SDL_DestroySurface(mSurface);
+         SDL_DestroyTexture(mTexture);
+     }
+ }
+--- a/src/sdl/sdlimageloader.cpp
++++ b/src/sdl/sdlimageloader.cpp
+@@ -60,7 +60,7 @@
+
+ #include "guisan/sdl/sdlimage.hpp"
+
+-#include "SDL_image.h"
++#include <SDL3_image/SDL_image.h>
+
+ #include "guisan/exception.hpp"
+ #include "guisan/sdl/sdlimageloader.hpp"
+@@ -80,7 +80,7 @@
+         }
+
+         SDL_Surface *surface = convertToStandardFormat(loadedSurface);
+-        SDL_FreeSurface(loadedSurface);
++        SDL_DestroySurface(loadedSurface);
+
+         if (surface == nullptr)
+         {
+@@ -115,32 +115,6 @@
+
+     SDL_Surface* SDLImageLoader::convertToStandardFormat(SDL_Surface* surface)
+     {
+-        Uint32 rmask, gmask, bmask, amask;
+-#if SDL_BYTEORDER == SDL_BIG_ENDIAN
+-        rmask = 0xff000000;
+-        gmask = 0x00ff0000;
+-        bmask = 0x0000ff00;
+-        amask = 0x000000ff;
+-#else
+-        rmask = 0x000000ff;
+-        gmask = 0x0000ff00;
+-        bmask = 0x00ff0000;
+-        amask = 0xff000000;
+-#endif
+-
+-        SDL_Surface *colorSurface = SDL_CreateRGBSurface(SDL_SWSURFACE,
+-                0, 0, 32,
+-                rmask, gmask, bmask, amask);
+-
+-        SDL_Surface *tmp = nullptr;
+-
+-        if (colorSurface != nullptr)
+-        {
+-            tmp = SDL_ConvertSurface(surface, colorSurface->format,
+-                                     SDL_SWSURFACE);
+-            SDL_FreeSurface(colorSurface);
+-        }
+-
+-        return tmp;
++        return SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+     }
+ }
+--- a/src/sdl/sdlinput.cpp
++++ b/src/sdl/sdlinput.cpp
+@@ -148,7 +148,7 @@
+
+         switch (event.type)
+         {
+-          case SDL_TEXTINPUT:
++          case SDL_EVENT_TEXT_INPUT:
+               keyInput.setKey(utf8ToUnicode(event.text.text));
+               keyInput.setType(KeyInput::Pressed);
+               keyInput.setShiftPressed(false);
+@@ -159,15 +159,15 @@
+
+               mKeyInputQueue.push(keyInput);
+               break;
+-          case SDL_KEYDOWN:
++          case SDL_EVENT_KEY_DOWN:
+               keyInput.setKey(convertSDLEventToGuichanKeyValue(event));
+               keyInput.setType(KeyInput::Pressed);
+-              keyInput.setShiftPressed(event.key.keysym.mod & KMOD_SHIFT);
+-              keyInput.setControlPressed(event.key.keysym.mod & KMOD_CTRL);
+-              keyInput.setAltPressed(event.key.keysym.mod & KMOD_ALT);
+-              keyInput.setMetaPressed(event.key.keysym.mod & KMOD_GUI);
+-              keyInput.setNumericPad(event.key.keysym.sym >= SDLK_KP_0
+-                                     && event.key.keysym.sym <= SDLK_KP_EQUALS);
++              keyInput.setShiftPressed(event.key.mod & SDL_KMOD_SHIFT);
++              keyInput.setControlPressed(event.key.mod & SDL_KMOD_CTRL);
++              keyInput.setAltPressed(event.key.mod & SDL_KMOD_ALT);
++              keyInput.setMetaPressed(event.key.mod & SDL_KMOD_GUI);
++              keyInput.setNumericPad(event.key.key >= SDLK_KP_0
++                                     && event.key.key <= SDLK_KP_EQUALS);
+
+               if (!keyInput.getKey().isPrintable() || keyInput.isAltPressed()
+                   || keyInput.isControlPressed())
+@@ -176,61 +176,62 @@
+               }
+               break;
+
+-          case SDL_KEYUP:
++          case SDL_EVENT_KEY_UP:
+               keyInput.setKey(convertSDLEventToGuichanKeyValue(event));
+               keyInput.setType(KeyInput::Released);
+-              keyInput.setShiftPressed(event.key.keysym.mod & KMOD_SHIFT);
+-              keyInput.setControlPressed(event.key.keysym.mod & KMOD_CTRL);
+-              keyInput.setAltPressed(event.key.keysym.mod & KMOD_ALT);
+-              keyInput.setMetaPressed(event.key.keysym.mod & KMOD_GUI);
+-              keyInput.setNumericPad(event.key.keysym.sym >= SDLK_KP_0
+-                                     && event.key.keysym.sym <= SDLK_KP_EQUALS);
++              keyInput.setShiftPressed(event.key.mod & SDL_KMOD_SHIFT);
++              keyInput.setControlPressed(event.key.mod & SDL_KMOD_CTRL);
++              keyInput.setAltPressed(event.key.mod & SDL_KMOD_ALT);
++              keyInput.setMetaPressed(event.key.mod & SDL_KMOD_GUI);
++              keyInput.setNumericPad(event.key.key >= SDLK_KP_0
++                                     && event.key.key <= SDLK_KP_EQUALS);
+
+               mKeyInputQueue.push(keyInput);
+               break;
+
+-          case SDL_MOUSEBUTTONDOWN:
++          case SDL_EVENT_MOUSE_BUTTON_DOWN:
+               mMouseDown = true;
+-              mouseInput.setX(event.button.x);
+-              mouseInput.setY(event.button.y);
++              mouseInput.setX(static_cast<int>(event.button.x));
++              mouseInput.setY(static_cast<int>(event.button.y));
+               mouseInput.setButton(convertMouseButton(event.button.button));
+               mouseInput.setType(MouseInput::Pressed);
+-              mouseInput.setTimeStamp(SDL_GetTicks());
++              mouseInput.setTimeStamp(static_cast<unsigned int>(SDL_GetTicks()));
+               mMouseInputQueue.push(mouseInput);
+               break;
+
+-          case SDL_MOUSEBUTTONUP:
++          case SDL_EVENT_MOUSE_BUTTON_UP:
+               mMouseDown = false;
+-              mouseInput.setX(event.button.x);
+-              mouseInput.setY(event.button.y);
++              mouseInput.setX(static_cast<int>(event.button.x));
++              mouseInput.setY(static_cast<int>(event.button.y));
+               mouseInput.setButton(convertMouseButton(event.button.button));
+               mouseInput.setType(MouseInput::Released);
+-              mouseInput.setTimeStamp(SDL_GetTicks());
++              mouseInput.setTimeStamp(static_cast<unsigned int>(SDL_GetTicks()));
+               mMouseInputQueue.push(mouseInput);
+               break;
+
+-          case SDL_MOUSEMOTION:
+-              mouseInput.setX(event.button.x);
+-              mouseInput.setY(event.button.y);
++          case SDL_EVENT_MOUSE_MOTION:
++              mouseInput.setX(static_cast<int>(event.motion.x));
++              mouseInput.setY(static_cast<int>(event.motion.y));
+               mouseInput.setButton(MouseInput::Empty);
+               mouseInput.setType(MouseInput::Moved);
+-              mouseInput.setTimeStamp(SDL_GetTicks());
++              mouseInput.setTimeStamp(static_cast<unsigned int>(SDL_GetTicks()));
+               mMouseInputQueue.push(mouseInput);
+               break;
+
+-          case SDL_MOUSEWHEEL:
++          case SDL_EVENT_MOUSE_WHEEL:
+               if (event.wheel.y > 0)
+                   mouseInput.setType(MouseInput::WheelMovedUp);
+               else
+                   mouseInput.setType(MouseInput::WheelMovedDown);
+               break;
+
+-          case SDL_WINDOWEVENT:
++          case SDL_EVENT_WINDOW_MOUSE_LEAVE:
++          case SDL_EVENT_WINDOW_MOUSE_ENTER:
+               /*
+                * This occurs when the mouse leaves the window and the Gui-chan
+                * application loses its mousefocus.
+                */
+-              if (event.window.event & SDL_WINDOWEVENT_LEAVE)
++              if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE)
+               {
+                   mMouseInWindow = false;
+
+@@ -244,7 +245,7 @@
+                   }
+               }
+
+-              if (event.window.event & SDL_WINDOWEVENT_ENTER)
++              if (event.type == SDL_EVENT_WINDOW_MOUSE_ENTER)
+               {
+                   mMouseInWindow = true;
+               }
+@@ -275,7 +276,7 @@
+     {
+         int value = -1;
+
+-        switch (event.key.keysym.sym)
++        switch (event.key.key)
+         {
+           case SDLK_TAB:
+               value = Key::Tab;
+@@ -414,13 +415,13 @@
+               break;
+
+           default:
+-              value = event.key.keysym.sym;
+-              break;
+-        }
+-
+-        if (!(event.key.keysym.mod & KMOD_NUM))
+-        {
+-            switch (event.key.keysym.sym)
++              value = event.key.key;
++              break;
++        }
++
++        if (!(event.key.mod & SDL_KMOD_NUM))
++        {
++            switch (event.key.key)
+             {
+               case SDLK_KP_0:
+                   value = Key::Insert;
+@@ -458,7 +459,7 @@
+         }
+         else
+         {
+-            switch (event.key.keysym.sym)
++            switch (event.key.key)
+             {
+               case SDLK_KP_0:
+                   value = SDLK_0;

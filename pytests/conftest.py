@@ -417,7 +417,7 @@ def gui_env(tmp_path: Path):
     proc = None
 
     if video_driver == "xvfb":
-        env["SDL_VIDEODRIVER"] = "x11"
+        env["SDL_VIDEO_DRIVER"] = "x11"
         xvfb = shutil.which("Xvfb")
         if not xvfb:
             pytest.skip("Xvfb not found")
@@ -435,11 +435,11 @@ def gui_env(tmp_path: Path):
         if proc.poll() is not None:
             pytest.fail(f"Xvfb exited early; see {log}")
     elif video_driver:
-        env["SDL_VIDEODRIVER"] = video_driver
+        env["SDL_VIDEO_DRIVER"] = video_driver
     elif not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
-        env["SDL_VIDEODRIVER"] = "dummy"
+        env["SDL_VIDEO_DRIVER"] = "dummy"
 
-    env["SDL_AUDIODRIVER"] = "dummy"
+    env["SDL_AUDIO_DRIVER"] = "dummy"
     env["SDL_VIDEO_WINDOW_POS"] = "0,0"
     try:
         yield env

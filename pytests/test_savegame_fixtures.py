@@ -228,7 +228,7 @@ def test_attached_savegame_loads_and_runs_without_crashing(
         save_arg,
     ]
 
-    env = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy", "STRATAGUS_UNBUFFERED_STDIO": "1"}
+    env = {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy", "STRATAGUS_UNBUFFERED_STDIO": "1"}
     with stdout.open("wb") as out, stderr.open("wb") as err:
         proc = subprocess.Popen(command, cwd=repo_root, env=env, stdout=out, stderr=err)
         deadline = time.monotonic() + case.run_seconds

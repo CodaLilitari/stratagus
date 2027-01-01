@@ -43,7 +43,7 @@
 #include "parameters.h"
 #include "util.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -165,53 +165,40 @@ void CFile::write(std::string_view data)
 	pimpl->write(data.data(), data.size());
 }
 
-static Sint64 sdl_size(SDL_RWops *context)
+// SDL codecs may seek backwards, including from the end. Gzip and bzip2
+// inputs cannot do this reliably. Materialize a seekable stream for these
+// assets. Large music files use the mixer's direct file loader first.
+SDL_IOStream *CFile::toSDLStream(std::unique_ptr<CFile> file)
 {
-	CFile *self = reinterpret_cast<CFile*>(context->hidden.unknown.data1);
-	long currentPosition = self->tell();
-	self->seek(0, SEEK_END);
-	long size = self->tell();
-	self->seek(currentPosition, SEEK_SET);
-	return size;
-}
+	if (!file) {
+		SDL_SetError("Missing game asset stream");
+		return nullptr;
+	}
+	auto *stream = SDL_IOFromDynamicMem();
+	if (!stream) {
+		file->close();
+		return nullptr;
+	}
 
-static Sint64 sdl_seek(SDL_RWops *context, Sint64 offset, int whence)
-{
-	CFile *self = reinterpret_cast<CFile*>(context->hidden.unknown.data1);
-	return self->seek(offset, whence);
-}
-
-static size_t sdl_read(SDL_RWops *context, void *ptr, size_t size, size_t maxnum)
-{
-	CFile *self = reinterpret_cast<CFile*>(context->hidden.unknown.data1);
-	return self->read(ptr, size * maxnum) / size;
-}
-
-static size_t sdl_write(SDL_RWops *context, const void *ptr, size_t size, size_t num)
-{
-	// Should not be called.
-	return 0;
-}
-
-static int sdl_close(SDL_RWops *context)
-{
-	std::unique_ptr<CFile> self{reinterpret_cast<CFile *>(context->hidden.unknown.data1)};
-	const int res = self->close();
-	SDL_FreeRW(context);
-	return res;
-}
-
-SDL_RWops *CFile::to_SDL_RWops(std::unique_ptr<CFile> file)
-{
-	SDL_RWops *ops = SDL_AllocRW();
-	ops->type = SDL_RWOPS_UNKNOWN;
-	ops->hidden.unknown.data1 = file.release();
-	ops->size = sdl_size;
-	ops->seek = sdl_seek;
-	ops->read = sdl_read;
-	ops->write = sdl_write;
-	ops->close = sdl_close;
-	return ops;
+	char buffer[32768];
+	for (;;) {
+		const int count = file->read(buffer, sizeof(buffer));
+		if (count == 0) {
+			break;
+		}
+		if (count < 0 || SDL_WriteIO(stream, buffer, count) != static_cast<size_t>(count)) {
+			file->close();
+			SDL_CloseIO(stream);
+			SDL_SetError("Cannot read game asset into SDL stream");
+			return nullptr;
+		}
+	}
+	file->close();
+	if (SDL_SeekIO(stream, 0, SDL_IO_SEEK_SET) < 0) {
+		SDL_CloseIO(stream);
+		return nullptr;
+	}
+	return stream;
 }
 
 //

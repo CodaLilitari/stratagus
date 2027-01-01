@@ -433,13 +433,11 @@ void CViewport::AdjustFogSurface()
 									/ PixelTileSize.y + 2)
 									* PixelTileSize.y; /// +2 because of Offset.y
 
-    this->FogSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, surfaceWidth,
-                                                     	   surfaceHeight,
-                                                     	   32, RMASK, GMASK, BMASK, AMASK);
+    this->FogSurface = SDL_CreateSurface(surfaceWidth, surfaceHeight, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK));
     SDL_SetSurfaceBlendMode(this->FogSurface, SDL_BLENDMODE_NONE);
 
 	const uint32_t fogColorSolid = FogOfWar->GetFogColorSDL() | (uint32_t(0xFF) << ASHIFT);
-	SDL_FillRect(this->FogSurface, nullptr, fogColorSolid);
+	SDL_FillSurfaceRect(this->FogSurface, nullptr, fogColorSolid);
 }
 
 void CViewport::Clean()
@@ -451,7 +449,7 @@ void CViewport::Clean()
 
 void CViewport::CleanFog()
 {
-	SDL_FreeSurface(this->FogSurface);
+	SDL_DestroySurface(this->FogSurface);
 	this->FogSurface = nullptr;
 }
 

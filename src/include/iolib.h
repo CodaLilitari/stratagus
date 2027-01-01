@@ -39,7 +39,7 @@
 #include "filesystem.h"
 #include "stratagus.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -122,7 +122,7 @@ public:
 	int read(void *buf, size_t len);
 	int seek(long offset, int whence);
 	long tell();
-	static SDL_RWops *to_SDL_RWops(std::unique_ptr<CFile> file);
+	static SDL_IOStream *toSDLStream(std::unique_ptr<CFile> file);
 
 	void write(std::string_view);
 

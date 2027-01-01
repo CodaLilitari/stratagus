@@ -55,16 +55,13 @@
 #include <string>
 #include <vector>
 
-#include <SDL.h>
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
 
 #ifdef USE_BEOS
 #include <sys/socket.h>
 #endif
 
-#ifdef USE_WIN32
-# include <shellapi.h>
-#else
+#ifndef USE_WIN32
 # ifdef DEBUG
 #  include <signal.h>
 # endif
@@ -104,8 +101,6 @@ bool IsSDLWindowVisible = true;
 /// Just a counter to cache window data on in other places when the size changes
 uint8_t SizeChangeCounter = 0;
 
-static bool dummyRenderer = false;
-
 uint32_t SDL_CUSTOM_KEY_UP;
 
 /**
@@ -113,21 +108,24 @@ uint32_t SDL_CUSTOM_KEY_UP;
 */
 static void CleanUpVideoSdl()
 {
+	if (TheWindow) {
+		SDL_StopTextInput(TheWindow);
+		SDL_SetCursor(SDL_GetDefaultCursor());
+		Video.blankCursor.reset();
+	}
+	if (TheScreen) {
+		SDL_DestroySurface(TheScreen);
+		TheScreen = nullptr;
+	}
 	if (TheRenderer) {
 		SDL_DestroyRenderer(TheRenderer);
+		TheTexture = nullptr; // owned by the renderer
 		TheRenderer = nullptr;
 	}
-
 	if (TheWindow) {
 		SDL_DestroyWindow(TheWindow);
 		TheWindow = nullptr;
 	}
-
-	if (Video.blankCursor) {
-		Video.blankCursor.reset();
-	}
-
-	SDL_StopTextInput();
 	SDL_Quit();
 }
 
@@ -138,13 +136,9 @@ static void CleanUpVideoSdl()
 static int GetRefreshRate()
 {
 	if (!RefreshRate) {
-		int displayCount = SDL_GetNumVideoDisplays();
-		SDL_DisplayMode mode;
-		for (int i = 0; i < displayCount; i++) {
-			SDL_GetDesktopDisplayMode(0, &mode);
-			if (mode.refresh_rate > RefreshRate) {
-				RefreshRate = mode.refresh_rate;
-			}
+		const auto display = TheWindow ? SDL_GetDisplayForWindow(TheWindow) : SDL_GetPrimaryDisplay();
+		if (const auto *mode = SDL_GetCurrentDisplayMode(display)) {
+			RefreshRate = static_cast<int>(mode->refresh_rate + 0.5f);
 		}
 		if (!RefreshRate) {
 			RefreshRate = 60;
@@ -166,12 +160,12 @@ void SetVideoSync()
 	if (fps < CyclesPerSecond) {
 		fprintf(stdout, "WARNING: Game speed is faster than monitor refresh rate.\n");
 		FrameTicks = 1000.0 / CyclesPerSecond;
-		SDL_GL_SetSwapInterval(0); // disable vsync, so we can run faster than the refresh
 	} else {
 		FrameTicks = 1000.0 / fps;
-		if (SDL_GL_SetSwapInterval(-1) < 0) { // try to set adaptive vsync
-			SDL_GL_SetSwapInterval(1); // if it failed, set vsync
-		}
+	}
+	if (TheRenderer) {
+		// Keep the timer-based frame limiter when the driver cannot switch vsync.
+		SDL_SetRenderVSync(TheRenderer, !Parameters::Instance.benchmark && fps >= CyclesPerSecond);
 	}
 	SkipCycles = (static_cast<double>(fps) / CyclesPerSecond) - 1;
 
@@ -204,11 +198,11 @@ static void InitKey2Str()
 	Key2Str[SDLK_ESCAPE] = "escape";
 	Key2Str[SDLK_SPACE] = " ";
 	Key2Str[SDLK_EXCLAIM] = "!";
-	Key2Str[SDLK_QUOTEDBL] = "\"";
+	Key2Str[SDLK_DBLAPOSTROPHE] = "\"";
 	Key2Str[SDLK_HASH] = "#";
 	Key2Str[SDLK_DOLLAR] = "$";
 	Key2Str[SDLK_AMPERSAND] = "&";
-	Key2Str[SDLK_QUOTE] = "'";
+	Key2Str[SDLK_APOSTROPHE] = "'";
 	Key2Str[SDLK_LEFTPAREN] = "(";
 	Key2Str[SDLK_RIGHTPAREN] = ")";
 	Key2Str[SDLK_ASTERISK] = "*";
@@ -232,9 +226,9 @@ static void InitKey2Str()
 	Key2Str[SDLK_LEFTBRACKET] = "[";
 	Key2Str[SDLK_BACKSLASH] = "\\";
 	Key2Str[SDLK_RIGHTBRACKET] = "]";
-	Key2Str[SDLK_BACKQUOTE] = "`";
+	Key2Str[SDLK_GRAVE] = "`";
 
-	for (int i = SDLK_a; i <= SDLK_z; ++i) {
+	for (int i = SDLK_A; i <= SDLK_Z; ++i) {
 		Key2Str[i] = std::string(1, static_cast<char>(i));
 	}
 
@@ -276,88 +270,20 @@ static void InitKey2Str()
 	Key2Str[SDLK_UNDO] = "undo";
 }
 
-#ifdef USE_WIN32
-enum PROCESS_DPI_AWARENESS {
-    PROCESS_DPI_UNAWARE = 0,
-    PROCESS_SYSTEM_DPI_AWARE = 1,
-    PROCESS_PER_MONITOR_DPI_AWARE = 2
-};
-
-static void setDpiAware() {
-	// Prefer PerMonitorV2 (Windows 10 1703+) so that DPI changes and
-	// mixed-DPI multi-monitor setups are handled without blur.
-	if (void* userDLL = SDL_LoadObject("USER32.DLL")) {
-		BOOL(WINAPI *SetProcessDpiAwarenessContext)(void *);
-		SetProcessDpiAwarenessContext = (BOOL(WINAPI *)(void *)) SDL_LoadFunction(
-			userDLL, "SetProcessDpiAwarenessContext");
-		if (SetProcessDpiAwarenessContext) {
-			// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == -4
-			BOOL success = SetProcessDpiAwarenessContext((void *)(static_cast<intptr_t>(-4)));
-			DebugPrint("called SetProcessDpiAwarenessContext(PMv2): %d", (int)success);
-			if (success) {
-				return;
-			}
-		}
-	}
-
-	HRESULT(WINAPI *SetProcessDpiAwareness)(PROCESS_DPI_AWARENESS dpiAwareness); // Windows 8.1 and later
-
-	if (void* shcoreDLL = SDL_LoadObject("SHCORE.DLL")) {
-		SetProcessDpiAwareness = (HRESULT(WINAPI *)(PROCESS_DPI_AWARENESS)) SDL_LoadFunction(shcoreDLL, "SetProcessDpiAwareness");
-	} else {
-		SetProcessDpiAwareness = nullptr;
-	}
-	if (SetProcessDpiAwareness) {
-		/* Try Windows 8.1+ version */
-		HRESULT result = SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
-		DebugPrint("called SetProcessDpiAwareness: %d", (result == S_OK) ? 1 : 0);
-	} else {
-		if (void* userDLL = SDL_LoadObject("USER32.DLL")) {
-			BOOL(WINAPI *SetProcessDPIAware)(void); // Vista and later
-			SetProcessDPIAware = (BOOL(WINAPI *)(void)) SDL_LoadFunction(userDLL, "SetProcessDPIAware");
-			if (SetProcessDPIAware) {
-				/* Try Vista - Windows 8 version.
-				   This has a constant scale factor for all monitors.
-				*/
-				BOOL success = SetProcessDPIAware();
-				DebugPrint("called SetProcessDPIAware: %d", (int)success);
-			}
-		}
-		// In any case, on these old Windows versions we have to do a bit of
-		// compatibility hacking. Windows 7 and below don't play well with
-		// opengl rendering and (for some odd reason) fullscreen.
-		fprintf(stdout, "\n!!! Detected old Windows version - forcing software renderer and windowed mode!!!\n\n");
-		SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
-		VideoForceFullScreen = 1;
-		Video.FullScreen = 0;
-	}
-
-}
-#else
-static void setDpiAware() {
-}
-#endif
-
 /**
 **  Initialize the video part for SDL.
 */
 void InitVideoSdl()
 {
-	Uint32 flags = SDL_WINDOW_ALLOW_HIGHDPI;
+	SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE;
 
 	if (SDL_WasInit(SDL_INIT_VIDEO) == 0) {
-		// Fix tablet input in full-screen mode
-		SDL_setenv("SDL_MOUSE_RELATIVE", "0", 1);
-		int res = SDL_Init(
-					  SDL_INIT_AUDIO | SDL_INIT_VIDEO |
-					  SDL_INIT_EVENTS | SDL_INIT_TIMER);
-		if (res < 0) {
+		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
 			ErrorPrint("Couldn't initialize SDL: %s\n", SDL_GetError());
 			exit(1);
 		}
 
 		SDL_CUSTOM_KEY_UP = SDL_RegisterEvents(1);
-		SDL_StartTextInput();
 
 		// Clean up on exit
 		atexit(CleanUpVideoSdl);
@@ -378,16 +304,8 @@ void InitVideoSdl()
 #endif
 	}
 
-	// Initialize the display
-
-	setDpiAware();
-
-	// Sam said: better for windows.
-	/* SDL_HWSURFACE|SDL_HWPALETTE | */
 	if (Video.FullScreen) {
-		flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-	} else {
-		flags |= SDL_WINDOW_RESIZABLE;
+		flags |= SDL_WINDOW_FULLSCREEN;
 	}
 
 	if (!Video.Width || !Video.Height) {
@@ -420,8 +338,7 @@ void InitVideoSdl()
 		ss >> y;     // Y
 		printf("[Window Pos] %d,%d\n", x, y);
 	}
-	TheWindow = SDL_CreateWindow(win_title, x, y,
-	                             Video.WindowWidth, Video.WindowHeight, flags);
+	TheWindow = SDL_CreateWindow(win_title, Video.WindowWidth, Video.WindowHeight, flags);
 	if (TheWindow == nullptr) {
 		ErrorPrint("Couldn't set %dx%dx%d video mode: %s\n",
 		           Video.Width,
@@ -430,48 +347,33 @@ void InitVideoSdl()
 		           SDL_GetError());
 		exit(1);
 	}
-	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
-	// Use the selected scaling quality; nearest is the default.
-	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, Video.ScaleQuality == "linear" ? "1" : "0");
-	int rendererFlags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE;
-	if (!Parameters::Instance.benchmark) {
-		rendererFlags |= SDL_RENDERER_PRESENTVSYNC;
+	if (window_pos) {
+		SDL_SetWindowPosition(TheWindow, x, y);
 	}
+	SDL_StartTextInput(TheWindow);
+
+	// Let SDL choose by platform unless -R, -g or SDL_RENDER_DRIVER requests a driver.
+	const char *driver = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+	TheRenderer = SDL_CreateRenderer(TheWindow, driver && *driver ? driver : nullptr);
 	if (!TheRenderer) {
-		TheRenderer = SDL_CreateRenderer(TheWindow, -1, rendererFlags);
-	}
-	SDL_RendererInfo rendererInfo;
-	if (!SDL_GetRendererInfo(TheRenderer, &rendererInfo)) {
-		printf("[Renderer] %s\n", rendererInfo.name);
-		if (strlen(rendererInfo.name) == 0) {
-			dummyRenderer = true;
+		ErrorPrint("Couldn't create renderer '%s': %s\n", driver && *driver ? driver : "auto", SDL_GetError());
+		fprintf(stderr, "Available SDL render drivers:");
+		for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
+			fprintf(stderr, " %s", SDL_GetRenderDriver(i));
 		}
-		if (starts_with(rendererInfo.name, "opengl")) {
-			LoadShaderExtensions();
-		}
+		fprintf(stderr, "\n");
+		exit(1);
 	}
+	const char *name = SDL_GetRendererName(TheRenderer);
+	printf("[Renderer] %s\n", name);
 	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
-	Video.ResizeScreen(Video.Width, Video.Height);
-
-// #ifdef USE_WIN32
-// 	HWND hwnd = nullptr;
-// 	HICON hicon = nullptr;
-// 	SDL_SysWMinfo info;
-// 	SDL_VERSION(&info.version);
-
-// 	if (SDL_GetWindowWMInfo(TheWindow, &info)) {
-// 		hwnd = info.win.window;
-// 	}
-
-// 	if (hwnd) {
-// 		hicon = ExtractIcon(GetModuleHandle(nullptr), Parameters::Instance.applicationName.c_str(), 0);
-// 	}
-
-// 	if (hicon) {
-// 		SendMessage(hwnd, (UINT)WM_SETICON, ICON_SMALL, (LPARAM)hicon);
-// 		SendMessage(hwnd, (UINT)WM_SETICON, ICON_BIG, (LPARAM)hicon);
-// 	}
-// #endif
+	if (!Video.ResizeScreen(Video.Width, Video.Height)) {
+		ErrorPrint("Couldn't create video surface: %s\n", SDL_GetError());
+		exit(1);
+	}
+	if (SDL_strcmp(name, "opengl") == 0 && SDL_GL_GetCurrentContext()) {
+		LoadShaderExtensions();
+	}
 
 #if !defined(USE_WIN32) && !defined(USE_MAEMO)
 		std::string FullGameNameL = FullGameName;
@@ -516,15 +418,14 @@ void InitVideoSdl()
 			SDL_SetWindowIcon(TheWindow, icon);
 		}
 #endif
-	Video.FullScreen = (SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
-	Video.Depth = TheScreen->format->BitsPerPixel;
+	Video.FullScreen = (SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN) != 0;
 
-	// Must not allow SDL to switch to relative mouse coordinates when going
-	// fullscreen. So we don't hide the cursor, but instead set a transparent
-	// 1px cursor
-	Uint8 emptyCursor[] = {'\0'};
-	Video.blankCursor.reset(SDL_CreateCursor(emptyCursor, emptyCursor, 1, 1, 0, 0));
-	SDL_SetCursor(Video.blankCursor.get());
+	// SDL cursors require a whole number of bytes per row.
+	const Uint8 emptyCursor[] = {0};
+	Video.blankCursor.reset(SDL_CreateCursor(emptyCursor, emptyCursor, 8, 1, 0, 0));
+	if (Video.blankCursor) {
+		SDL_SetCursor(Video.blankCursor.get());
+	}
 
 	InitKey2Str();
 
@@ -589,100 +490,97 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
 {
 	unsigned int keysym = 0;
 
+	// SDL3 no longer maps mouse events to the renderer's logical coordinates.
+	if (event.type >= SDL_EVENT_MOUSE_MOTION && event.type <= SDL_EVENT_MOUSE_WHEEL) {
+		SDL_ConvertEventToRenderCoordinates(TheRenderer, &event);
+	}
+
 	switch (event.type) {
-		case SDL_MOUSEBUTTONDOWN:
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 			event.button.y = static_cast<int>(std::floor(event.button.y / Video.VerticalPixelSize + 0.5));
 			InputMouseButtonPress(callbacks, SDL_GetTicks(), event.button.button);
 			break;
 
-		case SDL_MOUSEBUTTONUP:
+		case SDL_EVENT_MOUSE_BUTTON_UP:
 			event.button.y = static_cast<int>(std::floor(event.button.y / Video.VerticalPixelSize + 0.5));
 			InputMouseButtonRelease(callbacks, SDL_GetTicks(), event.button.button);
 			break;
 
-		case SDL_MOUSEMOTION:
-			event.motion.y = static_cast<int>(std::floor(event.button.y / Video.VerticalPixelSize + 0.5));
-			InputMouseMove(callbacks, SDL_GetTicks(), event.motion.x, event.motion.y);
+		case SDL_EVENT_MOUSE_MOTION:
+			event.motion.y = static_cast<int>(std::floor(event.motion.y / Video.VerticalPixelSize + 0.5));
+			InputMouseMove(callbacks, SDL_GetTicks(), static_cast<int>(event.motion.x), static_cast<int>(event.motion.y));
 			break;
 
-		case SDL_MOUSEWHEEL:
+		case SDL_EVENT_MOUSE_WHEEL:
 			{   // similar to Squeak, we fabricate Ctrl+Alt+PageUp/Down for wheel events
 				SDL_Keycode key = event.wheel.y > 0 ? SDLK_PAGEUP : SDLK_PAGEDOWN;
 				SDL_Event event;
 				SDL_zero(event);
-				event.type = SDL_KEYDOWN;
-				event.key.keysym.sym = SDLK_LCTRL;
+				event.type = SDL_EVENT_KEY_DOWN;
+				event.key.key = SDLK_LCTRL;
 				SDL_PushEvent(&event);
 				SDL_zero(event);
-				event.type = SDL_KEYDOWN;
-				event.key.keysym.sym = SDLK_LALT;
+				event.type = SDL_EVENT_KEY_DOWN;
+				event.key.key = SDLK_LALT;
 				SDL_PushEvent(&event);
 				SDL_zero(event);
-				event.type = SDL_KEYDOWN;
-				event.key.keysym.sym = key;
+				event.type = SDL_EVENT_KEY_DOWN;
+				event.key.key = key;
 				SDL_PushEvent(&event);
 				SDL_zero(event);
-				event.type = SDL_KEYUP;
-				event.key.keysym.sym = key;
+				event.type = SDL_EVENT_KEY_UP;
+				event.key.key = key;
 				SDL_PushEvent(&event);
 				SDL_zero(event);
-				event.type = SDL_KEYUP;
-				event.key.keysym.sym = SDLK_LALT;
+				event.type = SDL_EVENT_KEY_UP;
+				event.key.key = SDLK_LALT;
 				SDL_PushEvent(&event);
 				SDL_zero(event);
-				event.type = SDL_KEYUP;
-				event.key.keysym.sym = SDLK_LCTRL;
+				event.type = SDL_EVENT_KEY_UP;
+				event.key.key = SDLK_LCTRL;
 				SDL_PushEvent(&event);
 			}
 			break;
 
-		case SDL_WINDOWEVENT:
-			switch (event.window.event) {
-				case SDL_WINDOWEVENT_SIZE_CHANGED:
-				SizeChangeCounter++;
-				break;
-
-				case SDL_WINDOWEVENT_ENTER:
-				case SDL_WINDOWEVENT_LEAVE:
-				{
-					static bool InMainWindow = true;
-
-					if (InMainWindow && (event.window.event == SDL_WINDOWEVENT_LEAVE)) {
-						InputMouseExit(callbacks, SDL_GetTicks());
-					}
-					InMainWindow = (event.window.event == SDL_WINDOWEVENT_ENTER);
-				}
-				break;
-
-				case SDL_WINDOWEVENT_FOCUS_GAINED:
-				case SDL_WINDOWEVENT_FOCUS_LOST:
-				{
-				if (!IsNetworkGame() && Preference.PauseOnLeave /*(SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_INPUT_FOCUS)*/) {
-					static bool DoTogglePause = false;
-
-					if (IsSDLWindowVisible && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
-						IsSDLWindowVisible = false;
-						if (!GamePaused) {
-							DoTogglePause = !GamePaused;
-							GamePaused = true;
-						}
-					} else if (!IsSDLWindowVisible && (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)) {
-						IsSDLWindowVisible = true;
-						if (GamePaused && DoTogglePause) {
-							DoTogglePause = false;
-							GamePaused = false;
-						}
-					}
-				}
-				}
-				break;
-			}
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+			++SizeChangeCounter;
+			Invalidate();
 			break;
 
-		case SDL_TEXTINPUT:
+		case SDL_EVENT_WINDOW_MOUSE_ENTER:
+		case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
+			static bool inMainWindow = true;
+			if (inMainWindow && event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+				InputMouseExit(callbacks, SDL_GetTicks());
+			}
+			inMainWindow = event.type == SDL_EVENT_WINDOW_MOUSE_ENTER;
+			break;
+		}
+
+		case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		case SDL_EVENT_WINDOW_FOCUS_LOST: {
+			if (!IsNetworkGame() && Preference.PauseOnLeave) {
+				static bool resumeOnFocus = false;
+				if (IsSDLWindowVisible && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+					IsSDLWindowVisible = false;
+					resumeOnFocus = !GamePaused;
+					GamePaused = true;
+				} else if (!IsSDLWindowVisible && event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+					IsSDLWindowVisible = true;
+					if (resumeOnFocus) {
+						GamePaused = false;
+						resumeOnFocus = false;
+					}
+				}
+			}
+			break;
+		}
+
+		case SDL_EVENT_TEXT_INPUT:
 		{
-			char *text = event.text.text;
-			if (isTextInput((uint8_t) text[0])) {
+			const char *text = event.text.text;
+			if (text && isTextInput((uint8_t) text[0])) {
 				// we only accept US-ascii chars for now
 				char lastKey = text[0];
 				InputKeyButtonPress(callbacks, SDL_GetTicks(), lastKey, lastKey);
@@ -691,35 +589,33 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
 				SDL_zero(event);
 				event.type = SDL_CUSTOM_KEY_UP;
 				event.user.code = lastKey;
-				SDL_PeepEvents(&event, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+				SDL_PushEvent(&event);
 			}
 			break;
 		}
 
-		case SDL_KEYDOWN:
-			keysym = event.key.keysym.sym;
+		case SDL_EVENT_KEY_DOWN:
+			keysym = event.key.key;
 			if (!isTextInput(keysym)) {
 				// only report non-printing keys here, the characters will be reported with the textinput event
 				InputKeyButtonPress(callbacks, SDL_GetTicks(), keysym, keysym < 128 ? keysym : 0);
 			}
 			break;
 
-		case SDL_KEYUP:
-			keysym = event.key.keysym.sym;
+		case SDL_EVENT_KEY_UP:
+			keysym = event.key.key;
 			if (!isTextInput(keysym)) {
 				// only report non-printing keys here, the characters will be reported with the textinput event
 				InputKeyButtonRelease(callbacks, SDL_GetTicks(), keysym, keysym < 128 ? keysym : 0);
 			}
 			break;
 
-		case SDL_QUIT:
+		case SDL_EVENT_QUIT:
 			Exit(0);
 			break;
 
 		default:
-			if (event.type == SDL_SOUND_FINISHED) {
-				HandleSoundEvent(event);
-			} else if (event.type == SDL_CUSTOM_KEY_UP) {
+			if (event.type == SDL_CUSTOM_KEY_UP) {
 				char key = static_cast<char>(event.user.code);
 				InputKeyButtonRelease(callbacks, SDL_GetTicks(), key, key);
 			}
@@ -759,10 +655,7 @@ const EventCallback *GetCallbacks()
 */
 void WaitEventsOneFrame()
 {
-	if (dummyRenderer) {
-		return;
-	}
-
+	DispatchSoundCallbacks();
 	Uint32 ticks = SDL_GetTicks();
 	if (ticks > NextFrameTicks) { // We are too slow :(
 		++SlowFrameCounter;
@@ -837,12 +730,12 @@ static void RenderBenchmarkOverlay()
 
 	// draw the full bar
 	SDL_SetRenderDrawColor(TheRenderer, 255, 0, 0, 255);
-	SDL_Rect frame = { Video.Width - 10, 2, 8, RefreshRate };
-	SDL_RenderDrawRect(TheRenderer, &frame);
+	SDL_FRect frame = {Video.Width - 10.f, 2, 8, static_cast<float>(RefreshRate)};
+	SDL_RenderRect(TheRenderer, &frame);
 
 	// draw the inner fps gage
 	SDL_SetRenderDrawColor(TheRenderer, 0, 255, 0, 255);
-	SDL_Rect bar = { Video.Width - 8, 2 + RefreshRate - fps, 4, fps };
+	SDL_FRect bar = {Video.Width - 8.f, 2.f + RefreshRate - fps, 4, static_cast<float>(fps)};
 	SDL_RenderFillRect(TheRenderer, &bar);
 
 	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
@@ -851,9 +744,6 @@ static void RenderBenchmarkOverlay()
 void RealizeVideoMemory()
 {
 	++FrameCounter;
-	if (dummyRenderer) {
-		return;
-	}
 	if (Preference.FrameSkip && (FrameCounter & Preference.FrameSkip)) {
 		return;
 	}
@@ -864,7 +754,7 @@ void RealizeVideoMemory()
 			SDL_RenderClear(TheRenderer);
 			//for (int i = 0; i < NumRects; i++)
 			//    SDL_UpdateTexture(TheTexture, &Rects[i], TheScreen->pixels, TheScreen->pitch);
-			SDL_RenderCopy(TheRenderer, TheTexture, nullptr, nullptr);
+			SDL_RenderTexture(TheRenderer, TheTexture, nullptr, nullptr);
 		}
 		if (Parameters::Instance.benchmark) {
 			RenderBenchmarkOverlay();
@@ -930,7 +820,7 @@ int Str2SdlKey(const char *str)
 */
 bool SdlGetGrabMouse()
 {
-	return SDL_GetWindowGrab(TheWindow);
+	return SDL_GetWindowMouseGrab(TheWindow);
 }
 
 /**
@@ -943,9 +833,9 @@ void ToggleGrabMouse(int mode)
 	bool grabbed = SdlGetGrabMouse();
 
 	if (mode <= 0 && grabbed) {
-		SDL_SetWindowGrab(TheWindow, SDL_FALSE);
+		SDL_SetWindowMouseGrab(TheWindow, false);
 	} else if (mode >= 0 && !grabbed) {
-		SDL_SetWindowGrab(TheWindow, SDL_TRUE);
+		SDL_SetWindowMouseGrab(TheWindow, true);
 	}
 }
 
@@ -957,13 +847,12 @@ void ToggleFullScreen()
 	if (!TheWindow) { // don't bother if there's no surface.
 		return;
 	}
-	const Uint32 flags = SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-	SDL_SetWindowFullscreen(TheWindow, flags ^ SDL_WINDOW_FULLSCREEN_DESKTOP);
-
-#ifdef USE_WIN32
-	Invalidate(); // Update display
-#endif
-	Video.FullScreen = (flags ^ SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+	const bool fullScreen = (SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN) != 0;
+	if (SDL_SetWindowFullscreen(TheWindow, !fullScreen)) {
+		SDL_SyncWindow(TheWindow);
+		Video.FullScreen = (SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN) != 0;
+		Invalidate();
+	}
 }
 
 //@}

@@ -8,7 +8,7 @@
 //                        T H E   W A R   B E G I N S
 //         Stratagus - A free fantasy real time strategy game engine
 //
-/**@name sdl2_helper.h - SDL2 helpers headerfile. */
+/**@name sdl_helper.h - SDL3 helpers headerfile. */
 //
 //
 //      This program is free software; you can redistribute it and/or modify
@@ -27,23 +27,35 @@
 
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <memory>
 #include <vector>
 
 //@{
 
-namespace sdl2
+namespace sdl
 {
+// Indexed surfaces in SDL3 start without a palette. Allocate one for
+// generated tiles, flipped sprites and minimaps before copying any colors.
+inline SDL_Surface *WithPalette(SDL_Surface *surface)
+{
+	if (surface && SDL_ISPIXELFORMAT_INDEXED(surface->format)
+	    && !SDL_GetSurfacePalette(surface) && !SDL_CreateSurfacePalette(surface)) {
+		SDL_DestroySurface(surface);
+		return nullptr;
+	}
+	return surface;
+}
+
 struct SDL_Deleter
 {
 	void operator()(SDL_Cursor *ptr) const
 	{
-		if (ptr) SDL_FreeCursor(ptr);
+		if (ptr) SDL_DestroyCursor(ptr);
 	}
 	void operator()(SDL_Surface *ptr) const
 	{
-		if (ptr) SDL_FreeSurface(ptr);
+		if (ptr) SDL_DestroySurface(ptr);
 	}
 	void operator()(SDL_Texture *ptr) const
 	{
@@ -76,7 +88,7 @@ using SurfaceShPtr = _shared_ptr<SDL_Surface>;
 using TextureShPtr = _shared_ptr<SDL_Texture>;
 using RendererShPtr = _shared_ptr<SDL_Renderer>;
 using WindowShPtr = _shared_ptr<SDL_Window>;
-} // namespace sdl2
+} // namespace sdl
 using sequence_of_imagesPtrs = std::vector<SDL_Surface *>;
-using sequence_of_images = std::vector<sdl2::SurfacePtr>;
+using sequence_of_images = std::vector<sdl::SurfacePtr>;
 //@}

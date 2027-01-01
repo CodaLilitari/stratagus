@@ -108,10 +108,10 @@
 
 #include <string>
 
-#include "sdl2_helper.h"
+#include "sdl_helper.h"
 #include "vec2i.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <string>
 #include <vector>
 
@@ -150,8 +150,8 @@ public:
 	std::shared_ptr<CGraphic> G; /// Cursor sprite image
 
 private:
-	std::vector<sdl2::CursorPtr> SdlCursors;
-	std::vector<sdl2::SurfacePtr> SdlCursorSurfaces;
+	std::vector<sdl::CursorPtr> SdlCursors;
+	std::vector<sdl::SurfacePtr> SdlCursorSurfaces;
 };
 
 /// Cursor config reference

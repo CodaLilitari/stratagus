@@ -210,7 +210,7 @@ extern void beos_init(int argc, char **argv);
 
 #include "missile.h" //for FreeBurningBuildingFrames
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <guisan.hpp>
 #include <string_view>
 #include <optional>
@@ -403,13 +403,13 @@ void Exit(int err)
 	}
 	GameCycle = 0;
 	StopMusic();
-	QuitSound();
 	NetworkQuitGame();
 
 	ExitNetwork1();
 	CleanModules();
 	FreeBurningBuildingFrames();
 	FreeSounds();
+	QuitSound();
 	FreeGraphics();
 	FreePlayerColors();
 	FreeButtonStyles();
@@ -420,8 +420,6 @@ void Exit(int err)
 			   (SlowFrameCounter * 100) / (FrameCounter ? FrameCounter : 1));
 	lua_settop(Lua, 0);
 	lua_close(Lua);
-
-	DeInitImageLoaders();
 
 	delete UnitManager;
 
@@ -462,6 +460,7 @@ static void Usage()
 		"\t-E file.lua\tEditor configuration start file (default editor.lua)\n"
 		"\t-F\t\tFull screen video mode\n"
 		"\t-g\t\tForce software rendering (implies no shaders)\n"
+		"\t-R driver\tSelect SDL renderer (e.g. auto, direct3d11, direct3d12, vulkan, opengl, software)\n"
 		"\t-G \"options\"\tGame options (passed to game scripts)\n"
 		"\t-h\t\tHelp shows this page\n"
 		"\t-i\t\tEnables unit info dumping into log (for debugging)\n"
@@ -562,7 +561,7 @@ void ParseCommandLine(int argc, char **argv, Parameters &parameters)
 	}
 
 	for (;;) {
-		switch (getopt(argc, argv, "abc:d:D:eE:FgG:hiI:lN:oOP:prs:S:u:v:W?-")) {
+		switch (getopt(argc, argv, "abc:d:D:eE:FgG:hiI:lN:oOP:prR:s:S:u:v:W?-")) {
 			case 'a':
 				EnableAssert = true;
 				continue;
@@ -598,6 +597,11 @@ void ParseCommandLine(int argc, char **argv, Parameters &parameters)
 				continue;
 			case 'g':
 				SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
+				continue;
+			case 'R':
+				SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER,
+				                        SDL_strcmp(optarg, "auto") == 0 ? "" : optarg,
+				                        SDL_HINT_OVERRIDE);
 				continue;
 			case 'G':
 				parameters.luaScriptArguments = optarg;

@@ -77,9 +77,9 @@ int DistanceSilent;              /// silent distance
 /**
 **  "Randomly" choose a sample from a sound group.
 */
-static Mix_Chunk *SimpleChooseSample(const CSound &sound)
+static SoundSample *SimpleChooseSample(const CSound &sound)
 {
-	if (auto *chunks = std::get_if<std::vector<sdl2::ChunkPtr>>(&sound.Sound)) {
+	if (auto *chunks = std::get_if<std::vector<sdl::ChunkPtr>>(&sound.Sound)) {
 		Assert(!chunks->empty());
 		return (*chunks)[FrameCounter % chunks->size()].get();
 	} else {
@@ -90,13 +90,13 @@ static Mix_Chunk *SimpleChooseSample(const CSound &sound)
 /**
 **  Choose the sample to play
 */
-static Mix_Chunk *ChooseSample(CSound &sound, bool selection, Origin &source)
+static SoundSample *ChooseSample(CSound &sound, bool selection, Origin &source)
 {
 	if (!SoundEnabled()) {
 		return nullptr;
 	}
 
-	Mix_Chunk *result = nullptr;
+	SoundSample *result = nullptr;
 	static SelectionHandling SelectionHandler{};
 
 	if (auto* p = std::get_if<std::pair<CSound *, CSound*>>(&sound.Sound)) {
@@ -113,7 +113,7 @@ static Mix_Chunk *ChooseSample(CSound &sound, bool selection, Origin &source)
 				//FIXME: checks for error
 				// check whether the second group is really a group
 				auto *chunks =
-					std::get_if<std::vector<sdl2::ChunkPtr>>(&SelectionHandler.Sound->Sound);
+					std::get_if<std::vector<sdl::ChunkPtr>>(&SelectionHandler.Sound->Sound);
 				Assert(SelectionHandler.HowMany < chunks->size());
 				result = (*chunks)[SelectionHandler.HowMany].get();
 				SelectionHandler.HowMany++;
@@ -129,7 +129,7 @@ static Mix_Chunk *ChooseSample(CSound &sound, bool selection, Origin &source)
 			SelectionHandler.HowMany = 1;
 		}
 	} else {
-		Assert(std::holds_alternative<std::vector<sdl2::ChunkPtr>>(sound.Sound));
+		Assert(std::holds_alternative<std::vector<sdl::ChunkPtr>>(sound.Sound));
 		// normal sound/sound group handling
 		result = SimpleChooseSample(sound);
 		if (SelectionHandler.Source.Base == source.Base && SelectionHandler.Source.Id == source.Id) {
@@ -256,7 +256,7 @@ void PlayUnitSound(const CUnit &unit, EUnitVoice voice, bool sampleUnique)
 		return;
 	}
 
-	Mix_Chunk *sample = ChooseSample(*sound, selection, source);
+	SoundSample *sample = ChooseSample(*sound, selection, source);
 
 	if (sampleUnique && SampleIsPlaying(sample)) {
 		return;
@@ -347,7 +347,7 @@ void PlayGameSound(CSound *sound, unsigned char volume, bool always)
 	}
 	Origin source = {nullptr, 0};
 
-	Mix_Chunk *sample = ChooseSample(*sound, false, source);
+	SoundSample *sample = ChooseSample(*sound, false, source);
 
 	if (!sample || (!always && SampleIsPlaying(sample))) {
 		return;
@@ -361,7 +361,7 @@ void PlayGameSound(CSound *sound, unsigned char volume, bool always)
 }
 
 static std::map<int, LuaActionListener *> ChannelMap;
-static std::map<int, sdl2::ChunkPtr> SampleMap;
+static std::map<int, sdl::ChunkPtr> SampleMap;
 
 /**
 **  Callback for PlaySoundFile
@@ -416,7 +416,7 @@ int PlayFile(const std::string &name, LuaActionListener *listener)
 */
 std::shared_ptr<CSound> RegisterSound(const std::vector<std::string> &files)
 {
-	std::vector<sdl2::ChunkPtr> chunks;
+	std::vector<sdl::ChunkPtr> chunks;
 	for (const auto &file : files) {
 		chunks.push_back(LoadSample(file));
 		if (chunks.back() == nullptr) {

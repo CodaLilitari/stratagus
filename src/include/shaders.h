@@ -1,7 +1,7 @@
 #ifndef __SHADERS_H__
 #define __SHADERS_H__
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 #ifndef __APPLE__
 extern bool LoadShaderExtensions();

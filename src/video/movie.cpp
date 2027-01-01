@@ -51,8 +51,8 @@
 #include "sound_server.h"
 #include "video.h"
 
-#include <SDL.h>
-#include <SDL_endian.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_endian.h>
 
 /*----------------------------------------------------------------------------
 --  Defines
@@ -86,7 +86,7 @@ static bool OggInit(CFile &f, OggData &data)
 {
 	unsigned magic;
 	f.read(&magic, sizeof(magic));
-	if (SDL_SwapLE32(magic) != 0x5367674F) { // "OggS" in ASCII
+	if (SDL_Swap32LE(magic) != 0x5367674F) { // "OggS" in ASCII
 		return false;
 	}
 	f.seek(0, SEEK_SET);
@@ -223,7 +223,7 @@ static void OggFree(OggData *data)
 /**
 **  Draw Ogg data to the overlay
 */
-static void OutputTheora(OggData &data, SDL_Texture &yuv_overlay, SDL_Rect &rect)
+static void OutputTheora(OggData &data, SDL_Texture &yuv_overlay, SDL_FRect &rect)
 {
 	yuv_buffer yuv;
 
@@ -231,7 +231,7 @@ static void OutputTheora(OggData &data, SDL_Texture &yuv_overlay, SDL_Rect &rect
 
 	SDL_UpdateYUVTexture(&yuv_overlay, nullptr, yuv.y, yuv.y_stride, yuv.u, yuv.uv_stride, yuv.v, yuv.uv_stride);
 	SDL_RenderClear(TheRenderer);
-	SDL_RenderCopy(TheRenderer, &yuv_overlay, nullptr, &rect);
+	SDL_RenderTexture(TheRenderer, &yuv_overlay, nullptr, &rect);
 	SDL_RenderPresent(TheRenderer);
 }
 
@@ -284,7 +284,7 @@ int PlayMovie(const std::string &name)
 	}
 
 	data.File = &f;
-	SDL_Rect rect;
+	SDL_FRect rect;
 
 	if (data.tinfo.frame_width * 300 / 4 > data.tinfo.frame_height * 100) {
 		rect.w = videoWidth;
@@ -298,30 +298,38 @@ int PlayMovie(const std::string &name)
 		rect.y = 0;
 	}
 
-	SDL_RenderClear(TheRenderer);
-	Video.ClearScreen();
-	sdl2::TexturePtr yuv_overlay{SDL_CreateTexture(TheRenderer,
+	sdl::TexturePtr yuv_overlay{SDL_CreateTexture(TheRenderer,
 	                                               SDL_PIXELFORMAT_YV12,
 	                                               SDL_TEXTUREACCESS_STREAMING,
 	                                               data.tinfo.frame_width,
 	                                               data.tinfo.frame_height)};
 
 	if (yuv_overlay == nullptr) {
-		ErrorPrint("SDL_CreateYUVOverlay: %s\n", SDL_GetError());
+		ErrorPrint("SDL_CreateTexture: %s\n", SDL_GetError());
 		ErrorPrint(
-			"SDL_CreateYUVOverlay: %dx%d\n", data.tinfo.frame_width, data.tinfo.frame_height);
+			"SDL_CreateTexture: %dx%d\n", data.tinfo.frame_width, data.tinfo.frame_height);
 		OggFree(&data);
 		f.close();
-		return 0;
+		return -1;
 	}
 
-	// since video's may be longer and should be streamed, we play them as music, but
-	// use the effects volume for them
+	// Present the first frame before starting sound and the playback clock.
+	// Some backends compile the YUV pipeline on the first draw.
+	Video.ClearScreen();
+	Invalidate();
+	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
+	if (!TheoraProcessData(data)) {
+		OggFree(&data);
+		f.close();
+		return -1;
+	}
+	OutputTheora(data, *yuv_overlay, rect);
+
 	StopMusic();
-	int prevMusicVolume = GetMusicVolume();
+	const int prevMusicVolume = GetMusicVolume();
 	SetMusicVolume(GetEffectsVolume());
-	PlayMusic(filename);
-	CallbackMusicDisable(); // do not run the lua callback when the video audio finished
+	const bool playingAudio = data.audio && PlayMusic(filename) == 0;
+	CallbackMusicDisable();
 
 	EventCallback callbacks;
 
@@ -337,36 +345,27 @@ int PlayMovie(const std::string &name)
 	const EventCallback *old_callbacks = GetCallbacks();
 	SetCallbacks(&callbacks);
 
-	Invalidate();
-	SDL_RenderClear(TheRenderer);
-	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
-	SDL_RenderDrawRect(TheRenderer, nullptr);
-	// SDL_RenderPresent(TheRenderer);
-
 	MovieStop = false;
-	const unsigned int start_ticks = SDL_GetTicks();
-	bool need_data = true;
+	const Uint64 start_ticks = SDL_GetTicks();
 	while (!MovieStop) {
-		if (need_data) {
-			if (!TheoraProcessData(data)) {
-				break;
-			}
-			need_data = false;
+		// Theora reports the end of the current frame. Hold that picture
+		// until its next boundary, including the final frame of the film.
+		const auto end = theora_granule_time(&data.tstate, data.tstate.granulepos) * 1000;
+		while (!MovieStop && SDL_GetTicks() - start_ticks < end) {
+			WaitEventsOneFrame();
 		}
-
-		const int diff = SDL_GetTicks() - start_ticks
-						 - static_cast<int>(theora_granule_time(&data.tstate, data.tstate.granulepos) * 1000);
-
-		if (diff > 100) {
-			// too far behind, skip some frames
-			need_data = true;
-			continue;
+		if (MovieStop || !TheoraProcessData(data)) {
+			break;
 		}
-		if (diff > 0) {
+		if (SDL_GetTicks() - start_ticks <= end + 100) {
 			OutputTheora(data, *yuv_overlay, rect);
-			need_data = true;
 		}
+	}
 
+	// Some clips have a short audio tail after the last video frame.
+	// Keep accepting skip input and bound the wait for a stalled mixer.
+	const Uint64 tail = SDL_GetTicks();
+	while (!MovieStop && playingAudio && IsMusicPlaying() && SDL_GetTicks() - tail < 1000) {
 		WaitEventsOneFrame();
 	}
 
@@ -386,42 +385,31 @@ int PlayMovie(const std::string &name)
 Movie::~Movie()
 {
 	if (mSurface != nullptr) {
-		SDL_FreeSurface(mSurface);
+		SDL_DestroySurface(mSurface);
 	}
 	if (data != nullptr) {
 		OggFree(data.get());
 	}
 }
 
-static void RenderToSurface(SDL_Surface &surface, SDL_Texture *yuv_overlay, SDL_Rect &rect, OggData &data) {
+// Render embedded cinematics into a dedicated target. The main window can
+// be letterboxed or resized while this fixed-size UI image is playing.
+static void RenderToSurface(SDL_Surface &surface, SDL_Texture *overlay, SDL_Texture *target, OggData &data)
+{
 	yuv_buffer yuv{};
 	theora_decode_YUVout(&data.tstate, &yuv);
-	SDL_UpdateYUVTexture(yuv_overlay, nullptr, yuv.y, yuv.y_stride, yuv.u, yuv.uv_stride, yuv.v, yuv.uv_stride);
-	SDL_RenderClear(TheRenderer);
-
-	// since SDL will render us at logical size, and SDL_RenderReadPixels will read the at
-	// output size, we need to adapt the rectangles to read and write from dynamically
-	int rw, rh, ww, wh;
-	SDL_GetWindowSize(TheWindow, &ww, &wh);
-	SDL_RenderGetLogicalSize(TheRenderer, &rw, &rh);
-	SDL_Rect render_rect;
-	render_rect.x = 0;
-	render_rect.y = 0;
-	double scaleX = (double)ww / rw;
-	double scaleY = (double)wh / rh;
-	double scale = std::min(scaleX, scaleY);
-	render_rect.w = rect.w / scale;
-	render_rect.h = rect.h / scale;
-
-	SDL_Rect read_rect;
-	read_rect.w = rect.w;
-	read_rect.h = rect.h;
-	read_rect.x = (ww - (rw * scale)) / 2;
-	read_rect.y = (wh - (rh * scale)) / 2;
-	SDL_RenderCopy(TheRenderer, yuv_overlay, nullptr, &render_rect);
-	if (SDL_RenderReadPixels(TheRenderer, &read_rect, surface.format->format, surface.pixels, surface.pitch)) {
-		ErrorPrint("Reading from renderer not supported\n");
-		SDL_FillRect(&surface, nullptr, 0); // completely transparent
+	SDL_Texture *previous = SDL_GetRenderTarget(TheRenderer);
+	sdl::SurfacePtr frame;
+	if (SDL_UpdateYUVTexture(overlay, nullptr, yuv.y, yuv.y_stride, yuv.u, yuv.uv_stride, yuv.v, yuv.uv_stride)
+	    && SDL_SetRenderTarget(TheRenderer, target)) {
+		if (SDL_RenderTexture(TheRenderer, overlay, nullptr, nullptr)) {
+			frame.reset(SDL_RenderReadPixels(TheRenderer, nullptr));
+		}
+		SDL_SetRenderTarget(TheRenderer, previous);
+	}
+	if (!frame || !SDL_BlitSurface(frame.get(), nullptr, &surface, nullptr)) {
+		ErrorPrint("Could not read video frame: %s\n", SDL_GetError());
+		SDL_FillSurfaceRect(&surface, nullptr, 0);
 	}
 }
 
@@ -435,16 +423,10 @@ bool Movie::Load(const std::string &name, int w, int h)
 		return false;
 	}
 
-	rect.x = 0;
-	rect.y = 0;
-	rect.w = w;
-	rect.h = h;
-
-	mSurface = SDL_CreateRGBSurface(
-		0, w, h, TheScreen->format->BitsPerPixel, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000);
-
-	if (mSurface == nullptr) {
-		ErrorPrint("SDL_CreateRGBSurface: %s\n", SDL_GetError());
+	frameTarget.reset(SDL_CreateTexture(TheRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h));
+	mSurface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
+	if (!frameTarget || !mSurface) {
+		ErrorPrint("Couldn't create video frame: %s\n", SDL_GetError());
 		f->close();
 		return false;
 	}
@@ -484,7 +466,7 @@ SDL_Surface *Movie::getSurface() const /* override */
 		start_time = SDL_GetTicks();
 		need_data = true;
 		TheoraProcessData(*data);
-		RenderToSurface(*mSurface, yuv_overlay.get(), rect, *data);
+		RenderToSurface(*mSurface, yuv_overlay.get(), frameTarget.get(), *data);
 	}
 	if (need_data) {
 		if (!TheoraProcessData(*data)) {
@@ -494,11 +476,11 @@ SDL_Surface *Movie::getSurface() const /* override */
 	}
 
 	const int diff =
-		SDL_GetTicks() - start_time
+		static_cast<int>(SDL_GetTicks() - start_time)
 		- static_cast<int>(theora_granule_time(&data->tstate, data->tstate.granulepos) * 1000);
 
 	if (diff > 0) {
-		RenderToSurface(*mSurface, yuv_overlay.get(), rect, *data);
+		RenderToSurface(*mSurface, yuv_overlay.get(), frameTarget.get(), *data);
 		need_data = true;
 	}
 	return mSurface;

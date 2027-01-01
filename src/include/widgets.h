@@ -317,6 +317,18 @@ protected:
 	bool isPassword = false;
 };
 
+// Keep at most one scaled skin per widget part. Other controls can use
+// the same source image at different sizes, including in the same frame.
+class WidgetImageCache
+{
+public:
+	const CGraphic *get(const std::shared_ptr<CGraphic> &skin, int width, int height);
+
+private:
+	std::shared_ptr<CGraphic> source;
+	std::unique_ptr<CGraphic> scaled;
+};
+
 class ImageTextField : public CTextField
 {
 public:
@@ -329,6 +341,7 @@ public:
 	void setItemImage(std::shared_ptr<CGraphic> image) { itemImage = image; }
 
 private:
+	WidgetImageCache rowCache;
 	std::shared_ptr<CGraphic> itemImage;
 };
 
@@ -373,6 +386,7 @@ public:
 	void setSelected(int selected);
 
 private:
+	WidgetImageCache rowCache;
 	std::shared_ptr<CGraphic> itemImage = nullptr;
 };
 
@@ -463,6 +477,7 @@ private:
 	void drawRightPressedButton(gcn::Graphics *graphics);
 	void adjustSize();
 private:
+	WidgetImageCache rowCache;
 	std::shared_ptr<CGraphic> itemImage;
 	std::shared_ptr<CGraphic> upButtonImage;
 	std::shared_ptr<CGraphic> upPressedButtonImage;
@@ -472,6 +487,8 @@ private:
 	std::shared_ptr<CGraphic> leftPressedButtonImage;
 	std::shared_ptr<CGraphic> rightButtonImage;
 	std::shared_ptr<CGraphic> rightPressedButtonImage;
+	WidgetImageCache horizontalCache;
+	WidgetImageCache verticalCache;
 	std::shared_ptr<CGraphic> hBarButtonImage;
 	std::shared_ptr<CGraphic> vBarButtonImage;
 	std::shared_ptr<CGraphic> markerImage;
@@ -529,7 +546,9 @@ public:
 	void setFont(gcn::Font *font);
 
 private:
+	WidgetImageCache rowCache;
 	std::shared_ptr<CGraphic> itemImage;
+	WidgetImageCache buttonCache;
 	std::shared_ptr<CGraphic> DownNormalImage;
 	std::shared_ptr<CGraphic> DownPressedImage;
 	std::unique_ptr<ImageListBox> mImageListBox;

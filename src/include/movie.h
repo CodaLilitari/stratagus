@@ -32,7 +32,7 @@
 
 //@{
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <guisan.hpp>
 #include <guisan/sdl/sdlimage.hpp>
 
@@ -52,7 +52,7 @@
 # include <vorbis/codec.h>
 
 # ifdef USE_THEORA
-#  include "sdl2_helper.h"
+#  include "sdl_helper.h"
 
 #  include <memory>
 #  include <theora/theora.h>
@@ -104,10 +104,10 @@ public:
 private:
 	std::unique_ptr<CFile> f;
 	mutable bool need_data = true;
-	mutable Uint32 start_time = 0;
+	mutable Uint64 start_time = 0;
 	mutable std::unique_ptr<OggData> data;
-	mutable SDL_Rect rect{};
-	mutable sdl2::TexturePtr yuv_overlay;
+	mutable sdl::TexturePtr frameTarget;
+	mutable sdl::TexturePtr yuv_overlay;
 };
 #endif
 

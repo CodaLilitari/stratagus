@@ -37,7 +37,7 @@
 #include "iolib.h"
 #include "video.h"
 
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 #include <map>
 
 /*----------------------------------------------------------------------------
@@ -78,12 +78,12 @@ void Animation::advance()
 		++iteration;
 	}
 	if (frame == 0) {				// start of a loop, throw away the previous run
-		SDL_FillRect(mSurface, nullptr, 0);
+		SDL_FillSurfaceRect(mSurface, nullptr, 0);
 	}
 	SDL_BlitSurface(anim->frames[frame], nullptr, mSurface, nullptr);
 
 	int delay = anim->delays[frame];
-	if (delay < 2) {				// same default as SDL2_image
+	if (delay < 2) {				// same default as SDL3_image
 		delay = 100;
 	}
 	// don't let animations run faster than the engine can draw them
@@ -116,7 +116,7 @@ void Animation::Draw(int x, int y)
 **  Get an animation, loading it on first use
 **
 **  The file decides which format is used, so animated WebP and animated GIF
-**  (and whatever else SDL2_image grows an animation decoder for) can be used
+**  (and whatever else SDL3_image grows an animation decoder for) can be used
 **  interchangeably.
 **
 **  @param name  Name of the animation file
@@ -152,14 +152,13 @@ bool Animation::Load()
 	}
 	// The surface keeps the format of the screen, so it can be blitted as it is.
 	// Fully transparent pixels stay at zero, which is the colour key.
-	mSurface = SDL_CreateRGBSurfaceWithFormat(0, anim->w, anim->h,
-											TheScreen->format->BitsPerPixel, TheScreen->format->format);
+	mSurface = SDL_CreateSurface(anim->w, anim->h, TheScreen->format);
 	if (mSurface == nullptr) {
 		ErrorPrint("Out of memory");
 		exit(1);
 	}
-	SDL_SetColorKey(mSurface, SDL_TRUE, 0);
-	SDL_FillRect(mSurface, nullptr, 0);
+	SDL_SetSurfaceColorKey(mSurface, true, 0);
+	SDL_FillSurfaceRect(mSurface, nullptr, 0);
 	ticks = 0;						// show the first frame at once
 	return true;
 }

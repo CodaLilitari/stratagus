@@ -566,7 +566,7 @@ void DrawTransRectangleClip(Uint32 color, int x, int y,
 void FillRectangle(Uint32 color, int x, int y, int w, int h)
 {
 	SDL_Rect drect = {Sint16(x), Sint16(y), Uint16(w), Uint16(h)};
-	SDL_FillRect(TheScreen, &drect, color);
+	SDL_FillSurfaceRect(TheScreen, &drect, color);
 }
 
 /**
@@ -578,15 +578,15 @@ void FillRectangleClip(Uint32 color, int x, int y,
 	SDL_Rect oldrect;
 	SDL_Rect newrect;
 
-	SDL_GetClipRect(TheScreen, &oldrect);
+	SDL_GetSurfaceClipRect(TheScreen, &oldrect);
 	newrect.x = ClipX1;
 	newrect.y = ClipY1;
 	newrect.w = ClipX2 + 1 - ClipX1;
 	newrect.h = ClipY2 + 1 - ClipY1;
 
-	SDL_SetClipRect(TheScreen, &newrect);
+	SDL_SetSurfaceClipRect(TheScreen, &newrect);
 	FillRectangle(color, x, y, w, h);
-	SDL_SetClipRect(TheScreen, &oldrect);
+	SDL_SetSurfaceClipRect(TheScreen, &oldrect);
 }
 
 /**

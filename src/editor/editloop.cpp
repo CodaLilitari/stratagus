@@ -1334,7 +1334,7 @@ static void EditorCallbackKeyDown(unsigned key, unsigned keychar)
 	if (ptr) {
 		key = ((int)'0') + ptr - UiGroupKeys.c_str();
 		if (key > '9') {
-			key = SDLK_BACKQUOTE;
+			key = SDLK_GRAVE;
 		}
 	}
 	switch (key) {

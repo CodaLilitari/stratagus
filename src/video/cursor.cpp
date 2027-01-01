@@ -37,6 +37,7 @@
 #include "stratagus.h"
 
 #include "cursor.h"
+#include <algorithm>
 #include "intern_video.h"
 
 #include "editor.h"
@@ -89,7 +90,7 @@ static CCursor *ActuallyVisibleGameCursor;
 static unsigned int VisibleGameCursorFrame;
 
 
-static sdl2::SurfacePtr HiddenSurface;
+static sdl::SurfacePtr HiddenSurface;
 
 /*----------------------------------------------------------------------------
 --  Functions
@@ -101,39 +102,29 @@ SDL_Cursor *CCursor::GetSDLCursor()
 		// slow path
 		for (unsigned int i = SdlCursors.size(); i <= SpriteFrame; i++) {
 			G->Load();
-			int ww, wh;
-			SDL_GetWindowSize(TheWindow, &ww, &wh);
-
-			double xScale = (double)ww / Video.Width;
-			double yScale = (double)wh / (Video.Height * Video.VerticalPixelSize);
-			if (xScale > yScale) {
-				xScale = yScale;
-				// ww = Video.Width * yScale;
-			} else {
-				yScale = xScale;
-				xScale = xScale * Video.VerticalPixelSize;
-				// wh = Video.Height * xScale;
-			}
-
-			int w = floor(G->getWidth() * xScale);
-			int h = floor(G->getHeight() * yScale);
+			SDL_FRect viewport{};
+			SDL_GetRenderLogicalPresentationRect(TheRenderer, &viewport);
+			const double xScale = viewport.w / Video.Width;
+			const double yScale = viewport.h / Video.Height;
+			const int w = std::max(1, static_cast<int>(G->getWidth() * xScale));
+			const int h = std::max(1, static_cast<int>(G->getHeight() * yScale));
 
 			SDL_Rect srect = {G->frame_map[i].x, G->frame_map[i].y, G->getWidth(), G->getHeight()};
 
-			sdl2::SurfacePtr intermediate{
-				SDL_CreateRGBSurface(0, srect.w, srect.h, 32, RMASK, GMASK, BMASK, AMASK)};
+			sdl::SurfacePtr intermediate{
+				SDL_CreateSurface(srect.w, srect.h, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK))};
 			SDL_BlitSurface(G->getSurface(), &srect, intermediate.get(), nullptr);
 
-			sdl2::SurfacePtr cursorFrame{
-				SDL_CreateRGBSurface(0, w, h, 32, RMASK, GMASK, BMASK, AMASK)};
-			SDL_BlitScaled(intermediate.get(), nullptr, cursorFrame.get(), nullptr);
+			sdl::SurfacePtr cursorFrame{
+				SDL_CreateSurface(w, h, SDL_GetPixelFormatForMasks(32, RMASK, GMASK, BMASK, AMASK))};
+			SDL_BlitSurfaceScaled(intermediate.get(), nullptr, cursorFrame.get(), nullptr, SDL_SCALEMODE_NEAREST);
 
 			intermediate.reset();
 
 			SdlCursorSurfaces.push_back(std::move(cursorFrame));
-			sdl2::CursorPtr cur{SDL_CreateColorCursor(SdlCursorSurfaces.back().get(),
-			                                          floor(HotPos.x * xScale),
-			                                          floor(HotPos.y * yScale))};
+			sdl::CursorPtr cur{SDL_CreateColorCursor(SdlCursorSurfaces.back().get(),
+			                                          std::clamp(static_cast<int>(HotPos.x * xScale), 0, w - 1),
+			                                          std::clamp(static_cast<int>(HotPos.y * yScale), 0, h - 1))};
 			SdlCursors.push_back(std::move(cur));
 		}
 	}
@@ -352,14 +343,7 @@ void DrawCursor()
 				if (HiddenSurface) {
 					VideoPaletteListRemove(HiddenSurface.get());
 				}
-				HiddenSurface.reset(SDL_CreateRGBSurface(SDL_SWSURFACE,
-				                                         GameCursor->G->getWidth(),
-				                                         GameCursor->G->getHeight(),
-				                                         TheScreen->format->BitsPerPixel,
-				                                         TheScreen->format->Rmask,
-				                                         TheScreen->format->Gmask,
-				                                         TheScreen->format->Bmask,
-				                                         TheScreen->format->Amask));
+				HiddenSurface.reset(SDL_CreateSurface(GameCursor->G->getWidth(), GameCursor->G->getHeight(), TheScreen->format));
 			}
 			SDL_Rect srcRect = { Sint16(pos.x), Sint16(pos.y), Uint16(GameCursor->G->getWidth()), Uint16(GameCursor->G->getHeight())};
 			SDL_BlitSurface(TheScreen, &srcRect, HiddenSurface.get(), nullptr);

@@ -38,8 +38,8 @@
 
 #include "unitsound.h"
 
-#include <SDL.h>
-#include <SDL_mixer.h>
+#include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 
 /*----------------------------------------------------------------------------
 --  Declarations
@@ -55,16 +55,17 @@ class LuaActionListener;
 
 #define MaxSampleVolume 255  /// Maximum sample volume
 
-extern void FreeSample(Mix_Chunk *sample);
+struct SoundSample;
+extern void FreeSample(SoundSample *sample);
 
-namespace sdl2
+namespace sdl
 {
 	struct ChunkDeleter
 	{
-		void operator()(Mix_Chunk *sample) const { FreeSample(sample); }
+		void operator()(SoundSample *sample) const { FreeSample(sample); }
 	};
 
-	using ChunkPtr = std::unique_ptr<Mix_Chunk, ChunkDeleter>;
+	using ChunkPtr = std::unique_ptr<SoundSample, ChunkDeleter>;
 
 }
 
@@ -130,7 +131,7 @@ public:
 	**  255 means infinite range of the sound.
 	*/
 	unsigned char Range = 0;       /// Range is a multiplier for DistanceSilent
-	std::variant<std::vector<sdl2::ChunkPtr>, std::pair<CSound *, CSound *>> Sound{};
+	std::variant<std::vector<sdl::ChunkPtr>, std::pair<CSound *, CSound *>> Sound{};
 };
 
 /**

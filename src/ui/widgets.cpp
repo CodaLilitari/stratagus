@@ -35,6 +35,7 @@
 
 #include "stratagus.h"
 #include "video.h"
+#include "graphic_surface.h"
 #include "font.h"
 #include "cursor.h"
 #include "ui.h"
@@ -220,6 +221,8 @@ void freeGuichan()
 */
 void handleInput(const SDL_Event *event)
 {
+	// Movies can pump SDL events before a menu has attached its root.
+	if (!Gui || !Gui->getTop()) return;
 	if (event) {
 		if (Input) {
 			try {
@@ -229,9 +232,7 @@ void handleInput(const SDL_Event *event)
 			}
 		}
 	} else {
-		if (Gui) {
-			Gui->logic();
-		}
+		Gui->logic();
 	}
 }
 
@@ -1545,18 +1546,43 @@ void CTextField::getTextSelectionPositions(unsigned int *first, unsigned int *le
 --  ImageTextField
 ----------------------------------------------------------------------------*/
 
+const CGraphic *WidgetImageCache::get(const std::shared_ptr<CGraphic> &skin, int width, int height)
+{
+	if (width <= 0 || height <= 0
+	    || (width == skin->GetGraphicWidth() && height == skin->GetGraphicHeight())) {
+		return skin.get();
+	}
+	if (source == skin && scaled && scaled->GetGraphicWidth() == width && scaled->GetGraphicHeight() == height) {
+		return scaled.get();
+	}
+
+	// Resize a private copy. Restoring a resized CGraphic with SetOriginalSize
+	// reopens and decodes the file, even if the next draw needs the same size.
+	auto copy = std::make_unique<CGraphic>();
+	copy->setSurface(sdl::CopyGraphic(skin->getSurface()).release());
+	if (!copy->getSurface()) {
+		ErrorPrint("Cannot copy widget skin: %s\n", SDL_GetError());
+		return skin.get();
+	}
+	copy->Width = copy->OriginWidth = skin->GetGraphicWidth();
+	copy->Height = copy->OriginHeight = skin->GetGraphicHeight();
+	copy->Resize(width, height);
+	source = skin;
+	scaled = std::move(copy);
+	return scaled.get();
+}
+
 void ImageTextField::draw(gcn::Graphics *graphics) /* override */
 {
 	gcn::Font *font;
 	int x, y;
 	std::string drawText =
 		isPassword ? std::string(mText->getContent().size(), '*') : mText->getContent();
-	CGraphic *img = this->itemImage.get();
-	if (!img) {
+	if (!itemImage) {
 		ErrorPrint("Not all graphics for ImageTextField were set\n");
 		ExitFatal(1);
 	}
-	img->Resize(getWidth(), img->getHeight());
+	const auto *img = rowCache.get(itemImage, getWidth(), itemImage->getHeight());
 	graphics->drawImage(img, 0, 0, 0, 0, getWidth(), img->getHeight());
 
 	if (isFocused())
@@ -1680,8 +1706,7 @@ void ImageListBox::draw(gcn::Graphics *graphics) /* override */
 
 	int i, fontHeight;
 	int y = 0;
-	CGraphic *img = itemImage.get();
-	img->Resize(getWidth(), img->getHeight());
+	const auto *img = rowCache.get(itemImage, getWidth(), itemImage->getHeight());
 
 	fontHeight = std::max<int>(getFont()->getHeight(), img->getHeight());
 
@@ -1698,7 +1723,6 @@ void ImageListBox::draw(gcn::Graphics *graphics) /* override */
 
 		y += fontHeight;
 	}
-	img->SetOriginalSize();
 }
 
 void ImageListBox::drawFrame(gcn::Graphics *graphics) /* override */
@@ -2020,14 +2044,12 @@ void ImageListBoxWidget::draw(gcn::Graphics *graphics) /* override */
 		ExitFatal(1);
 	}
 	gcn::Rectangle rect = getChildrenArea();
-	CGraphic *img = itemImage.get();
-	img->Resize(rect.width, img->getHeight());
+	const auto *img = rowCache.get(itemImage, rect.width, itemImage->getHeight());
 	int y = 0;
 	while (y + img->getHeight() <= rect.height) {
 		graphics->drawImage(img, 0, 0, 0, y, getWidth(), img->getHeight());
 		y += img->getHeight();
 	}
-	img->SetOriginalSize();
 
 	if (mVBarVisible)
 	{
@@ -2196,10 +2218,8 @@ void ImageListBoxWidget::drawHBar(gcn::Graphics *graphics)
 	gcn::Rectangle dim = getHorizontalBarDimension();
 	graphics->pushClipArea(dim);
 
-	CGraphic *img = hBarButtonImage.get();
-	img->Resize(dim.width, dim.height);
+	const auto *img = horizontalCache.get(hBarButtonImage, dim.width, dim.height);
 	graphics->drawImage(img, 0, 0, 0, 0, img->getWidth(), img->getHeight());
-	img->SetOriginalSize();
 
 	graphics->popClipArea();
 }
@@ -2209,10 +2229,8 @@ void ImageListBoxWidget::drawVBar(gcn::Graphics *graphics)
 	gcn::Rectangle dim = getVerticalBarDimension();
 	graphics->pushClipArea(dim);
 
-	CGraphic *img = vBarButtonImage.get();
-	img->Resize(dim.width, dim.height);
+	const auto *img = verticalCache.get(vBarButtonImage, dim.width, dim.height);
 	graphics->drawImage(img, 0, 0, 0, 0, img->getWidth(), img->getHeight());
-	img->SetOriginalSize();
 
 	graphics->popClipArea();
 }
@@ -2384,10 +2402,8 @@ void ImageDropDownWidget::draw(gcn::Graphics *graphics) /* override */
 	gcn::Color shadowColor = faceColor - 0x303030;
 	shadowColor.a = alpha;
 
-	CGraphic *img = this->itemImage.get();
-	img->Resize(getWidth(), h);
+	const auto *img = rowCache.get(itemImage, getWidth(), h);
 	graphics->drawImage(img, 0, 0, 0, 0, getWidth(), h);
-	img->SetOriginalSize();
 
 	graphics->setFont(getFont());
 
@@ -2443,11 +2459,8 @@ void ImageDropDownWidget::drawButton(gcn::Graphics *graphics)
 	const int h = mDroppedDown ? mFoldedUpHeight : getHeight();
 	const int x = getWidth() - h;
 	const int y = 0;
-	CGraphic *img = mDroppedDown ? this->DownPressedImage.get() : this->DownNormalImage.get();
-
-	img->Resize(h, h);
+	const auto *img = buttonCache.get(mDroppedDown ? DownPressedImage : DownNormalImage, h, h);
 	graphics->drawImage(img, 0, 0, x, y, h, h);
-	img->SetOriginalSize();
 }
 
 std::string ImageDropDownWidget::getSelectedItem()

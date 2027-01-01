@@ -19,6 +19,12 @@ Linux: [![Build Status](https://github.com/Wargus/stratagus/actions/workflows/ub
 
 macOS: [![Build Status](https://github.com/Wargus/stratagus/actions/workflows/macos.yml/badge.svg?branch=master)](https://github.com/Wargus/stratagus/actions/workflows/macos.yml)
 
+### SDL3 development branch
+
+See [building and choosing a renderer](doc/SDL3.md) for the native SDL3
+build, Direct3D 11 and 12, Vulkan, OpenGL and software rendering. This fork
+branch needs an out-of-tree build and your own extracted game data.
+
 ### Downloading
 
 Stratagus is the engine, and players download a game built with it rather than

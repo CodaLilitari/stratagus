@@ -38,7 +38,7 @@
 #include "sound_server.h"
 #include "script.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <atomic>
 
 /*----------------------------------------------------------------------------
@@ -51,8 +51,9 @@
 -- Variables
 ----------------------------------------------------------------------------*/
 
-/// flag is set when a MusicFinishedCallback was enqueued in the event loop and should be handled, and unset when the handler has run.
-static std::atomic_flag MusicFinishedEventQueued = ATOMIC_FLAG_INIT;
+// Only the main thread may call Lua. Both the SDL mixer and the Windows
+// MIDI player can signal completion from a worker thread.
+static std::atomic<bool> MusicFinishedEventQueued = false;
 static std::atomic<bool> IsCallbackEnabled = false;
 
 /*----------------------------------------------------------------------------
@@ -62,42 +63,16 @@ static std::atomic<bool> IsCallbackEnabled = false;
 /**
 **  Check if music is finished and play the next song
 */
-static void CheckMusicFinished()
+void DispatchMusicFinished()
 {
-	if (SoundEnabled() && IsMusicEnabled()) {
+	if (MusicFinishedEventQueued.exchange(false) && SoundEnabled() && IsMusicEnabled() && !IsMusicPlaying()) {
 		lua_getglobal(Lua, "MusicStopped");
 		if (!lua_isfunction(Lua, -1)) {
 			ErrorPrint("No MusicStopped function in Lua\n");
 		} else {
-			DebugPrint("Calling MusicStopped callback at %ul\n", SDL_GetTicks());
+			DebugPrint("Calling MusicStopped callback at %lu\n", static_cast<unsigned long>(SDL_GetTicks()));
 			LuaCall(0, 1);
 		}
-	}
-	// clear the flag after handling the event, so the next event can be enqueued
-	MusicFinishedEventQueued.clear();
-}
-
-/**
-**  Callback for when music has finished
-**  Note: we are in the sdl audio thread, so dispatch an event to the main event loop
-*/
-static void MusicFinishedCallback()
-{
-	if (!IsCallbackEnabled) {
-		return;
-	}
-	if (MusicFinishedEventQueued.test_and_set()) {
-		// don't queue more than one of these events at a time
-		return;
-	}
-	SDL_Event event;
-	SDL_zero(event);
-	event.type = SDL_SOUND_FINISHED;
-	event.user.code = 1;
-	event.user.data1 = (void*) CheckMusicFinished;
-	if (SDL_PeepEvents(&event, 1, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) <= 0) {
-		// if we failed to enqueue the event, clear the flag again
-		MusicFinishedEventQueued.clear();
 	}
 }
 
@@ -106,7 +81,6 @@ static void MusicFinishedCallback()
 */
 void InitMusic()
 {
-	SetMusicFinishedCallback(MusicFinishedCallback);
 	CallbackMusicEnable();
 #ifdef USE_FLUIDSYNTH
 	InitFluidSynth();
@@ -119,10 +93,13 @@ void CallbackMusicEnable() {
 
 void CallbackMusicDisable() {
 	IsCallbackEnabled = false;
+	MusicFinishedEventQueued = false;
 }
 
 void CallbackMusicTrigger() {
-	MusicFinishedCallback();
+	if (IsCallbackEnabled) {
+		MusicFinishedEventQueued = true;
+	}
 }
 
 //@}
