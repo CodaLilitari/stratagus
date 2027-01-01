@@ -138,7 +138,8 @@ void InitModules()
 	InitButtons();
 	InitTriggers();
 
-	InitAiModule();
+	// Startup initializes the AI before Lua declares equivalent units.
+	// Resetting it here would erase those relationships after loading.
 
 	Map.Init();
 }
