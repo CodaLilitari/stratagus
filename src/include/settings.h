@@ -276,6 +276,11 @@ struct Settings {
 		UserGameSettings = bitfield >> 6;
 	}
 
+	// SaveGameSettings writes GameSettings.Flags. Bind that Lua property
+	// to the same packed rules used by replays and network games.
+	std::uint32_t get_Flags() const { return getBitfield(); }
+	void set_Flags(std::uint32_t flags) { setBitfield(flags); }
+
 	bool operator==(const Settings &other) const {
 		for (int i = 0; i < PlayerMax; i++) {
 			if (Presets[i] == other.Presets[i]) {
