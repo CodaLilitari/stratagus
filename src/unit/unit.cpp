@@ -1622,8 +1622,9 @@ void UnitCountSeen(CUnit &unit)
 	}
 
 	//
-	// Now here comes the tricky part. We have to go in and out of fog
-	// for players. Hopefully this works with shared vision just great.
+	// VisCount already contains the exact tile counts. Notify players whose
+	// visibility changed, including through shared vision, without adding
+	// a second count that the last tile leaving sight cannot remove.
 	//
 	for (int p = 0; p < PlayerMax; ++p) {
 		if (Players[p].Type != PlayerTypes::PlayerNobody || p == ThisPlayer->Index) {
@@ -1635,13 +1636,9 @@ void UnitCountSeen(CUnit &unit)
 					break;
 				}
 				UnitGoesOutOfFog(unit, Players[p]);
-				unit.VisCount[p]++;
 			}
 			if (oldv[p] && !newv) {
 				UnitGoesUnderFog(unit, Players[p]);
-				if (unit.VisCount[p]) {
-					unit.VisCount[p]--;
-				}
 			}
 		}
 	}
