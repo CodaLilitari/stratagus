@@ -74,6 +74,7 @@
 #include "version.h"
 #include "video.h"
 
+#include <cmath>
 #include <memory>
 #include <SDL_image.h>
 
@@ -603,7 +604,10 @@ void SetGameSpeed(int speed)
 */
 int GetGameSpeed()
 {
-	return ((static_cast<double>(CyclesPerSecond) - static_cast<double>(CYCLES_PER_SECOND) / 3) / CYCLES_PER_SECOND) * 100;
+	// SetGameSpeed truncates to whole cycles. Round the inverse up so that
+	// restoring the saved value after a menu returns to the same cycle rate.
+	const double aboveMinimum = CyclesPerSecond - CYCLES_PER_SECOND / 3.0;
+	return static_cast<int>(std::ceil(aboveMinimum * 100 / CYCLES_PER_SECOND));
 }
 
 /*----------------------------------------------------------------------------
