@@ -36,10 +36,12 @@
 
 #include "stratagus.h"
 
+#include "cursor.h"
 #include "display.h"
 #include "media_detail.h"
 #include "media_pack.h"
 #include "game.h"
+#include "interface.h"
 #include "network.h"
 #include "online_service.h"
 #include "parameters.h"
@@ -525,15 +527,22 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
 
 	switch (event.type) {
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		case SDL_EVENT_MOUSE_BUTTON_UP: {
+			const auto ticks = SDL_GetTicks();
 			event.button.y = static_cast<int>(std::floor(event.button.y / Video.VerticalPixelSize + 0.5));
-			InputMouseButtonPress(callbacks, SDL_GetTicks(), event.button.button);
+			// SDL can deliver a button event without a preceding motion event.
+			// Use the same logical coordinates as motion before hit testing.
+			const PixelPos pos(static_cast<int>(event.button.x), static_cast<int>(event.button.y));
+			if (callbacks.MouseMoved == HandleMouseMove && pos != CursorScreenPos) {
+				InputMouseMove(callbacks, ticks, pos.x, pos.y);
+			}
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+				InputMouseButtonPress(callbacks, ticks, event.button.button);
+			} else {
+				InputMouseButtonRelease(callbacks, ticks, event.button.button);
+			}
 			break;
-
-		case SDL_EVENT_MOUSE_BUTTON_UP:
-			event.button.y = static_cast<int>(std::floor(event.button.y / Video.VerticalPixelSize + 0.5));
-			InputMouseButtonRelease(callbacks, SDL_GetTicks(), event.button.button);
-			break;
-
+		}
 		case SDL_EVENT_MOUSE_MOTION:
 			event.motion.y = static_cast<int>(std::floor(event.motion.y / Video.VerticalPixelSize + 0.5));
 			InputMouseMove(callbacks, SDL_GetTicks(), static_cast<int>(event.motion.x), static_cast<int>(event.motion.y));

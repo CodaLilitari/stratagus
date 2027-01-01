@@ -2268,24 +2268,25 @@ void DropOutAll(const CUnit &source)
 CUnit *UnitOnScreen(int x, int y)
 {
 	CUnit *candidate = nullptr;
+	CUnit *rim = nullptr;
 	for (CUnit *unitPtr : UnitManager->GetUnits()) {
 		CUnit &unit = *unitPtr;
 		if (!ReplayRevealMap && !unit.IsVisibleAsGoal(*ThisPlayer)) {
 			continue;
 		}
 		const CUnitType &type = *unit.Type;
-		if (!type.Sprite) {
+		// With lazy loading a visible building can receive input before
+		// its first draw. Its declared hit box is already available.
+		if (!type.Sprite && (!type.Building || type.File.empty() || !unit.IsVisibleOnMap(*ThisPlayer))) {
 			continue;
 		}
-
-		//
-		// Check if mouse is over the unit.
-		//
 		PixelPos unitSpritePos = unit.GetMapPixelPosCenter();
-		unitSpritePos.x = unitSpritePos.x - type.BoxWidth / 2 -
-						  (type.Width - type.Sprite->Width) / 2 + type.BoxOffset.x;
-		unitSpritePos.y = unitSpritePos.y - type.BoxHeight / 2 -
-						  (type.Height - type.Sprite->Height) / 2 + type.BoxOffset.y;
+		unitSpritePos.x += type.BoxOffset.x - type.BoxWidth / 2;
+		unitSpritePos.y += type.BoxOffset.y - type.BoxHeight / 2;
+		if (type.Sprite) {
+			unitSpritePos.x -= (type.Width - type.Sprite->Width) / 2;
+			unitSpritePos.y -= (type.Height - type.Sprite->Height) / 2;
+		}
 		if (x >= unitSpritePos.x && x < unitSpritePos.x + type.BoxWidth
 			&& y >= unitSpritePos.y  && y < unitSpritePos.y + type.BoxHeight) {
 			// Check if there are other units on this place
@@ -2295,11 +2296,20 @@ CUnit *UnitOnScreen(int x, int y)
 			} else {
 				break;
 			}
-		} else {
-			continue;
+		} else if (!rim && type.Building && type.BoxOffset == PixelPos(0, 0)
+		           && type.Offset == PixelPos(0, 0)
+		           && !type.BoolFlag[ISNOTSELECTABLE_INDEX].value && unit.IsAliveOnMap()) {
+			// Some centered building boxes leave a one-pixel seam inside
+			// their footprint. Never displace an exact hit (e.g. a worker).
+			const auto [w, h] = type.GetPixelSize();
+			const PixelPos pos = unit.GetMapPixelPosTopLeft();
+			if (w - 2 <= type.BoxWidth && type.BoxWidth <= w && h - 2 <= type.BoxHeight
+			    && type.BoxHeight <= h && x >= pos.x && x < pos.x + w && y >= pos.y && y < pos.y + h) {
+				rim = &unit;
+			}
 		}
 	}
-	return candidate;
+	return candidate ? candidate : rim;
 }
 
 PixelPos CUnit::GetMapPixelPosTopLeft() const

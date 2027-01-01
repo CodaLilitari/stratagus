@@ -42,6 +42,7 @@
 #include "map.h"
 #include "network.h"
 #include "player.h"
+#include "replay.h"
 #include "ui.h"
 #include "unittype.h"
 #include "unit.h"
@@ -585,7 +586,6 @@ int SelectGroupFromUnit(CUnit &unit)
 /**
 **  Select the units selectable by rectangle in a local table.
 **  Act like a filter: The source table is modified.
-**  Return the original table if no unit is found.
 **
 **  @param table      Input/Output table of units.
 **
@@ -672,42 +672,34 @@ static void SelectSpritesInsideRectangle(const PixelPos &corner_topleft, const P
 */
 int SelectUnitsInRectangle(const PixelPos &corner_topleft, const PixelPos &corner_bottomright)
 {
-    const Vec2i t0 = Map.MapPixelPosToTilePos(corner_topleft);
-    const Vec2i t1 = Map.MapPixelPosToTilePos(corner_bottomright);
-    const Vec2i range(2, 2);
-    std::vector<CUnit *> table = Select(t0 - range, t1 + range);
+	const Vec2i t0 = Map.MapPixelPosToTilePos(corner_topleft);
+	const Vec2i t1 = Map.MapPixelPosToTilePos(corner_bottomright);
+	const Vec2i range(2, 2);
+	std::vector<CUnit *> table = Select(t0 - range, t1 + range);
+	SelectSpritesInsideRectangle(corner_topleft, corner_bottomright, table);
+	ranges::erase_if(table, [](const CUnit *unit) {
+		return unit->TeamSelected || !unit->IsAliveOnMap()
+		       || unit->Type->BoolFlag[ISNOTSELECTABLE_INDEX].value
+		       || unit->Type->BoolFlag[REVEALER_INDEX].value
+		       || (!ReplayRevealMap && !unit->IsVisibleOnMap(*ThisPlayer));
+	});
 
-    SelectSpritesInsideRectangle(corner_topleft, corner_bottomright, table);
-
-    // 1) search for the player units selectable with rectangle
-    //Wyrmgus start
-//  if (SelectOrganicUnitsInTable(table)) {
-    if (SelectOrganicUnitsInTable(table, false)) {
-    //Wyrmgus end
-        const int size = static_cast<int>(table.size());
-        ChangeSelectedUnits(&table[0], size);
-        return size;
-    }
-
+	// 1) The group filter removes single-click buildings. Keep the hits for
+	// the single-unit fallbacks when a click moved far enough to be a drag.
+	auto group = table;
+	if (SelectOrganicUnitsInTable(group, false)) {
+		const auto size = static_cast<int>(group.size());
+		ChangeSelectedUnits(group.data(), size);
+		return size;
+	}
 	// 2) If no unit found, try a player's unit not selectable by rectangle
-	const auto selectable = [](const CUnit *unit) {
-		return CanSelectMultipleUnits(*unit->Player) && !unit->Removed && unit->IsAlive();
-	};
+	const auto selectable = [](const CUnit *unit) { return CanSelectMultipleUnits(*unit->Player); };
 	if (const auto it = ranges::find_if(table, selectable); it != table.end()) {
 		SelectSingleUnit(**it);
 		return 1;
 	}
 	ranges::erase_if(table, [](const CUnit *unit) {
-		// Unit visible FIXME: write function UnitSelectable
-		if (!unit->IsVisibleInViewport(*UI.SelectedViewport)) {
-			return true;
-		}
-		const CUnitType &type = *unit->Type;
-		// Buildings are visible but not selectable
-		if (type.Building && !unit->IsVisibleOnMap(*ThisPlayer)) {
-			return true;
-		}
-		return false;
+		return !unit->IsVisibleInViewport(*UI.SelectedViewport);
 	});
 	// 3) If no unit found, try a resource or a neutral critter
 	const auto isMine = [](const CUnit *unit) {
