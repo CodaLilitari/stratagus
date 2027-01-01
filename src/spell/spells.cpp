@@ -299,6 +299,11 @@ static std::optional<std::pair<CUnit*, Vec2i>> SelectTargetUnitsOfAutoCast(CUnit
 		{
 			if (autocast->PositionAutoCast && table.empty() == false) {
 				ranges::erase_if(table, [&](const CUnit *unit) {
+					// The callback returns a position. The resulting order has no unit goal
+					// to recheck. Keep corpse targeting separate (e.g. Raise Dead).
+					if (unit->IsAlive() && caster.IsEnemy(*unit) && !unit->IsVisibleAsGoal(*caster.Player)) {
+						return true;
+					}
 					return (autocast->Corpse == ECondition::ShouldBeTrue
 					        && unit->CurrentAction() != UnitAction::Die)
 					    || (autocast->Corpse == ECondition::ShouldBeFalse
