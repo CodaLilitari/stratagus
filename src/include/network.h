@@ -78,6 +78,7 @@ extern bool NetworkInSync;        /// Network is in sync
 extern inline bool IsNetworkGame() { return NetworkFildes.IsValid(); }
 extern void InitNetwork1();  /// Initialise network
 extern void ExitNetwork1();  /// Cleanup network (port)
+extern void NetworkResetCommandQueues();  /// Discard scheduled commands from the previous game
 extern void NetworkOnStartGame();  /// Initialise network data for ingame communication
 extern void NetworkEvent();  /// Handle network events
 extern void NetworkSync();   /// Hold in sync

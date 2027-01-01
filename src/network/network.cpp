@@ -468,6 +468,26 @@ void ExitNetwork1()
 	NetPlayers = 0;
 }
 
+void NetworkResetCommandQueues()
+{
+	NetworkInSync = true;
+	CommandsIn.clear();
+	MsgCommandsIn.clear();
+	for (int i = 0; i != 256; ++i) {
+		for (int p = 0; p != PlayerMax; ++p) {
+			for (int j = 0; j != MaxNetworkCommands; ++j) {
+				NetworkIn[i][p][j].Clear();
+			}
+		}
+	}
+	ranges::fill(NetworkSyncSeeds, 0);
+	ranges::fill(NetworkSyncHashs, 0);
+	ranges::fill(NetworkSyncCycles, 0);
+	NetworkFirstDesyncGameCycle = 0;
+	NetworkFirstDesyncSampleCycle = 0;
+	NetworkGameInSync = true;
+}
+
 /**
 **  Game will start now. (This function runs on all clients.)
 */
@@ -488,17 +508,7 @@ void NetworkOnStartGame()
 	           CNetworkParameter::Instance.NetworkLag,
 	           NetPlayers);
 
-	NetworkInSync = true;
-	CommandsIn.clear();
-	MsgCommandsIn.clear();
-	// Prepare first time without syncs.
-	for (int i = 0; i != 256; ++i) {
-		for (int p = 0; p != PlayerMax; ++p) {
-			for (int j = 0; j != MaxNetworkCommands; ++j) {
-				NetworkIn[i][p][j].Clear();
-			}
-		}
-	}
+	NetworkResetCommandQueues();
 	CNetworkCommandSync nc;
 	//nc.syncHash = SyncHash;
 	//nc.syncSeed = SyncRandSeed;
@@ -517,12 +527,6 @@ void NetworkOnStartGame()
 			ncqs[1].Type = MessageNone;
 		}
 	}
-	ranges::fill(NetworkSyncSeeds, 0);
-	ranges::fill(NetworkSyncHashs, 0);
-	ranges::fill(NetworkSyncCycles, 0);
-	NetworkFirstDesyncGameCycle = 0;
-	NetworkFirstDesyncSampleCycle = 0;
-	NetworkGameInSync = true;
 	ranges::fill(PlayerQuit, 0);
 	ranges::fill(NetworkLastFrame, 0);
 	ranges::fill(NetworkLastCycle, 0);
