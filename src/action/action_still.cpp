@@ -103,6 +103,11 @@ void COrder_Still::Save(CFile &file, const CUnit &unit) const /* override */
 	if (this->Finished) {
 		file.printf(" \"finished\", ");
 	}
+	// Towers and units holding position can keep a goal between shots.
+	// Its reference is already included in the saved target's count.
+	if (this->HasGoal()) {
+		file.printf(" \"goal\", \"%s\",", UnitReference(*this->GetGoal()).c_str());
+	}
 	if (this->State != 0) { // useless to write default value
 		file.printf("\"state\", %d", this->State);
 	}
