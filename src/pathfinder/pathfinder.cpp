@@ -446,7 +446,12 @@ std::pair<int, Vec2i> NextPathElement(CUnit &unit)
 			return {result, {}};
 		}
 	} else {
-		output.Length--;
+		--output.Length;
+		// The last direction was consumed by the previous move. Wait for the
+		// next path check, just as for any other zero-length step.
+		if (output.Length == 0) {
+			return {PF_WAIT, {}};
+		}
 	}
 
 	Vec2i dir(Heading2X[(int) output.Path[output.Length - 1]],

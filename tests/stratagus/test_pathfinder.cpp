@@ -104,6 +104,23 @@ TEST_CASE("PathFinding on clear map 128x128")
 		unit.Orders.clear();
 	}
 
+	SUBCASE("Last cached step is followed by a path check")
+	{
+		const auto dest = unit.tilePos + Vec2i{0, 1};
+		unit.Orders.push_back(COrder::NewActionMove(dest));
+		const auto [length, step] = NextPathElement(unit);
+		REQUIRE(length == 1);
+		unit.tilePos += step;
+		CHECK(unit.tilePos == dest);
+
+		const auto [wait, direction] = NextPathElement(unit);
+		CHECK(wait == PF_WAIT);
+		CHECK(direction == Vec2i(0, 0));
+		CHECK(unit.pathFinderData->output.Length == 0);
+		CHECK(NextPathElement(unit).first == PF_REACHED);
+		unit.Orders.clear();
+	}
+
 	SUBCASE("short path (10)")
 	{
 		const short dist = 10;

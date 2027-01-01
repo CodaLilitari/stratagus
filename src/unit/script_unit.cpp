@@ -240,6 +240,7 @@ void PathFinderInput::Load(lua_State *l)
 	if (!lua_istable(l, -1)) {
 		LuaError(l, "incorrect argument in PathFinderInput::Load");
 	}
+	bool invalid = false;
 	const int args = 1 + lua_rawlen(l, -1);
 	for (int i = 1; i < args; ++i) {
 		const std::string_view tag = LuaToString(l, -1, i);
@@ -261,12 +262,16 @@ void PathFinderInput::Load(lua_State *l)
 		} else if (tag == "maxrange") {
 			this->maxRange = LuaToNumber(l, -1, i);
 		} else if (tag == "invalid") {
-			this->isRecalculatePathNeeded = true;
+			invalid = true;
 			--i;
 		} else {
 			LuaError(l, "PathFinderInput::Load: Unsupported tag: %s", tag.data());
 		}
 	}
+	// SetUnit starts with an invalid cache. A saved route can resume if its
+	// unit and goal are still usable. Subsequent order changes invalidate it.
+	isRecalculatePathNeeded = invalid || !unit || !unit->Type || unitSize != GetUnitSize()
+	                          || !Map.Info.IsPointOnMap(goalPos);
 }
 
 
@@ -299,12 +304,17 @@ void PathFinderOutput::Load(lua_State *l)
 				LuaError(l, "incorrect argument _");
 			}
 			const int subargs = lua_rawlen(l, -1);
-			if (subargs <= PathFinderOutput::MAX_PATH_LENGTH)
-			{
+			// Discard an unusable path so the next step computes a fresh one.
+			Length = 0;
+			if (subargs <= PathFinderOutput::MAX_PATH_LENGTH) {
 				for (int k = 0; k < subargs; ++k) {
-					this->Path[k] = LuaToNumber(l, -1, k + 1);
+					const int heading = LuaToNumber(l, -1, k + 1);
+					if (heading < 0 || static_cast<size_t>(heading) >= std::size(Heading2X)) {
+						Length = 0;
+						break;
+					}
+					Path[Length++] = static_cast<char>(heading);
 				}
-				this->Length = subargs;
 			}
 			lua_pop(l, 1);
 		} else {
