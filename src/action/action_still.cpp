@@ -103,6 +103,9 @@ void COrder_Still::Save(CFile &file, const CUnit &unit) const /* override */
 	if (this->Finished) {
 		file.printf(" \"finished\", ");
 	}
+	if (Sleep != 0) {
+		file.printf(" sleep = %d,", Sleep);
+	}
 	if (this->State != 0) { // useless to write default value
 		file.printf("\"state\", %d", this->State);
 	}

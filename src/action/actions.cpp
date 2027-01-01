@@ -82,6 +82,7 @@
 
 #include <array>
 #include <ctime>
+#include <limits>
 
 /*----------------------------------------------------------------------------
 --  Variables
@@ -234,6 +235,19 @@ void COrder::UpdatePathFinderData_NotCalled(PathFinderInput &input)
 	return invalidPos;
 }
 
+// A named field keeps the positional tags readable by older engines.
+// Saves without it retain the previous behavior of checking immediately.
+static unsigned char LoadOrderSleep(lua_State *l)
+{
+	lua_getfield(l, -1, "sleep");
+	const int sleep = lua_isnil(l, -1) ? 0 : LuaToNumber(l, -1);
+	lua_pop(l, 1);
+	if (sleep < 0 || sleep > std::numeric_limits<unsigned char>::max()) {
+		LuaError(l, "Invalid order sleep: %d", sleep);
+	}
+	return static_cast<unsigned char>(sleep);
+}
+
 /**
 **  Parse order
 **
@@ -247,9 +261,9 @@ std::unique_ptr<COrder> CclParseOrder(lua_State *l, CUnit &unit)
 	std::unique_ptr<COrder> order;
 
 	if (actiontype == "action-attack") {
-		order = std::make_unique<COrder_Attack>(false);
+		order = std::make_unique<COrder_Attack>(false, LoadOrderSleep(l));
 	} else if (actiontype == "action-attack-ground") {
-		order = std::make_unique<COrder_Attack>(true);
+		order = std::make_unique<COrder_Attack>(true, LoadOrderSleep(l));
 	} else if (actiontype == "action-board") {
 		order = std::make_unique<COrder_Board>();
 	} else if (actiontype == "action-build") {
@@ -277,9 +291,9 @@ std::unique_ptr<COrder> CclParseOrder(lua_State *l, CUnit &unit)
 	} else if (actiontype == "action-spell-cast") {
 		order = std::make_unique<COrder_SpellCast>();
 	} else if (actiontype == "action-stand-ground") {
-		order = std::make_unique<COrder_Still>(true);
+		order = std::make_unique<COrder_Still>(true, LoadOrderSleep(l));
 	} else if (actiontype == "action-still") {
-		order = std::make_unique<COrder_Still>(false);
+		order = std::make_unique<COrder_Still>(false, LoadOrderSleep(l));
 	} else if (actiontype == "action-train") {
 		order = std::make_unique<COrder_Train>();
 	} else if (actiontype == "action-transform-into") {

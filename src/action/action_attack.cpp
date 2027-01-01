@@ -172,6 +172,9 @@ void COrder_Attack::Save(CFile &file, const CUnit &unit) const /* override */
 	}
 	file.printf(" \"tile\", {%d, %d},", this->goalPos.x, this->goalPos.y);
 	file.printf(" \"amove-tile\", {%d, %d},", this->attackMovePos.x, this->attackMovePos.y);
+	if (Sleep != 0) {
+		file.printf(" sleep = %d,", Sleep);
+	}
 	file.printf(" \"state\", %d", this->State);
 	file.printf("}");
 }

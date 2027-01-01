@@ -37,7 +37,9 @@
 class COrder_Still : public COrder
 {
 public:
-	explicit COrder_Still(bool stand) : COrder(stand ? UnitAction::StandGround : UnitAction::Still)
+	explicit COrder_Still(bool stand, unsigned char sleep = 0) :
+		COrder(stand ? UnitAction::StandGround : UnitAction::Still),
+		Sleep(sleep)
 	{}
 
 	std::unique_ptr<COrder> Clone() const override { return std::make_unique<COrder_Still>(*this); }
