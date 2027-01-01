@@ -286,6 +286,9 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 	file.printf("  \"script\", \"%s\",\n", ai.Script.c_str());
 	file.printf("  \"script-debug\", %s,\n", ai.ScriptDebug ? "true" : "false");
 	file.printf("  \"sleep-cycles\", %lu,\n", ai.SleepCycles);
+	if (!ai.BuildDepots) {
+		file.printf("  \"build-depots\", false,\n");
+	}
 
 	//  All forces
 	for (size_t i = 0; i < ai.Force.Size(); ++i) {

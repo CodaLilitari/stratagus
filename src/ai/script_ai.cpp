@@ -1633,6 +1633,8 @@ static int CclDefineAiPlayer(lua_State *l)
 			ai.Script = LuaToString(l, j + 1);
 		} else if (value == "script-debug") {
 			ai.ScriptDebug = LuaToBoolean(l, j + 1);
+		} else if (value == "build-depots") {
+			ai.BuildDepots = LuaToBoolean(l, j + 1);
 		} else if (value == "sleep-cycles") {
 			ai.SleepCycles = LuaToNumber(l, j + 1);
 		} else if (value == "force") {
