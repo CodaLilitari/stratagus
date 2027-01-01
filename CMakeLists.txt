@@ -539,6 +539,7 @@ set(stratagus_generic_HDRS
 set(stratagus_tests_SRCS
 	tests/main.cpp
 	tests/stratagus/test_action_built.cpp
+	tests/stratagus/test_ai_force.cpp
 	tests/stratagus/test_depend.cpp
 	tests/stratagus/test_format.cpp
 	tests/stratagus/test_luacallback.cpp
