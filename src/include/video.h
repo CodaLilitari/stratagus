@@ -292,6 +292,8 @@ public:
 
 	void ClearScreen();
 	bool ResizeScreen(int width, int height);
+	bool RefreshPresentation() const;
+	bool SetPresentation(std::string_view filter, bool integer, bool vsync, bool movieAspect);
 
 	void DrawPixelClip(Uint32 color, int x, int y);
 	void DrawTransPixelClip(Uint32 color, int x, int y, unsigned char alpha);
@@ -357,10 +359,17 @@ public:
 
 	int Width = 0;
 	int Height = 0;
+	int WindowScale = 1; /// Preferred whole window multiple at launch. Zero means automatic.
 	int WindowWidth = 0;
 	int WindowHeight = 0;
 	double VerticalPixelSize = 1.;
-	std::string ScaleQuality = "nearest"; /// "nearest" or "linear"
+	std::string ScaleQuality = "nearest";
+	std::string PreferredRenderer; /// Empty selects the SDL platform default.
+	std::string ToneName = "original";
+	bool Scanlines = false;
+	bool IntegerScaling = false;
+	bool VSync = true;
+	bool MovieAspect = false; /// Use the pixel aspect ratio recorded in the video.
 	sdl::CursorPtr blankCursor;
 	int Depth = 0;
 	bool FullScreen = false;

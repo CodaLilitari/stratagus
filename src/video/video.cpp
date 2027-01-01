@@ -86,6 +86,7 @@
 #include "intern_video.h"
 
 #include "cursor.h"
+#include "display.h"
 #include "font.h"
 #include "iolib.h"
 #include "map.h"
@@ -252,6 +253,50 @@ void CVideo::ClearScreen()
 	FillRectangle(ColorBlack, 0, 0, Video.Width, Video.Height);
 }
 
+static bool ApplyPresentation(int width, int height, bool integer)
+{
+	int outW = 0;
+	int outH = 0;
+	SDL_GetRenderOutputSize(TheRenderer, &outW, &outH);
+	return SDL_SetRenderLogicalPresentation(TheRenderer, width, height,
+	                                         display::Presentation(width, height, outW, outH, integer));
+}
+
+bool CVideo::RefreshPresentation() const
+{
+	return !TheRenderer || ApplyPresentation(Width, static_cast<int>(Height * VerticalPixelSize), IntegerScaling);
+}
+
+bool CVideo::SetPresentation(std::string_view filter, bool integer, bool vsync, bool movieAspect)
+{
+	const SDL_ScaleMode mode = display::ScaleMode(filter);
+	if (mode == SDL_SCALEMODE_INVALID) {
+		return SDL_SetError("Unknown presentation filter");
+	}
+	if (TheTexture && !SDL_SetTextureScaleMode(TheTexture, mode)) {
+		return false;
+	}
+	if (TheRenderer && !ApplyPresentation(Width, static_cast<int>(Height * VerticalPixelSize), integer)) {
+		if (TheTexture) {
+			SDL_SetTextureScaleMode(TheTexture, display::ScaleMode(ScaleQuality));
+		}
+		return false;
+	}
+	ScaleQuality = filter;
+	IntegerScaling = integer;
+	MovieAspect = movieAspect;
+	if (VSync != vsync) {
+		VSync = vsync;
+		if (TheRenderer) {
+			SetVideoSync();
+		}
+	}
+	if (TheScreen) {
+		Invalidate();
+	}
+	return true;
+}
+
 /**
 **  Resize the video screen.
 **
@@ -270,10 +315,9 @@ bool CVideo::ResizeScreen(int w, int h)
 	}
 	sdl::TexturePtr texture(SDL_CreateTexture(TheRenderer, format, SDL_TEXTUREACCESS_STREAMING, w, h));
 	if (!texture
-	    || !SDL_SetTextureScaleMode(texture.get(), ScaleQuality == "linear" ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST)
+	    || !SDL_SetTextureScaleMode(texture.get(), display::ScaleMode(ScaleQuality))
 	    || !SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE)
-	    || !SDL_SetRenderLogicalPresentation(TheRenderer, w, static_cast<int>(h * VerticalPixelSize),
-	                                         SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+	    || !ApplyPresentation(w, static_cast<int>(h * VerticalPixelSize), IntegerScaling)) {
 		return false;
 	}
 
@@ -348,23 +392,126 @@ static int CclSetVideoSyncSpeed(lua_State *l)
 static int CclSetVideoScaleQuality(lua_State *l)
 {
 	LuaCheckArgs(l, 1);
-	const std::string_view mode = LuaToString(l, 1);
-	if (mode == "nearest" || mode == "linear") {
-		Video.ScaleQuality = std::string(mode);
-		if (TheTexture) {
-			SDL_SetTextureScaleMode(TheTexture, mode == "linear" ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-		}
-	} else {
-		ErrorPrint("Invalid video scale quality: %s (expected \"nearest\" or \"linear\")\n",
-		           std::string(mode).c_str());
+	if (!Video.SetPresentation(LuaToString(l, 1), Video.IntegerScaling, Video.VSync, Video.MovieAspect)) {
+		ErrorPrint("Cannot apply video filter: %s\n", SDL_GetError());
 	}
 	return 0;
+}
+
+static int CclSetVideoPresentation(lua_State *l)
+{
+	const int count = lua_gettop(l);
+	if (count != 4 && count != 6) {
+		LuaError(l, "Expected filter, integer scaling, vsync and movie aspect with optional tone and scanlines");
+	}
+	const std::string_view tone = count == 6 ? LuaToString(l, 5) : std::string_view(Video.ToneName);
+	const bool scanlines = count == 6 ? LuaToBoolean(l, 6) : Video.Scanlines;
+	const bool ok = display::ParseTone(tone) != display::Tone::Invalid
+	                && Video.SetPresentation(LuaToString(l, 1), LuaToBoolean(l, 2),
+	                                         LuaToBoolean(l, 3), LuaToBoolean(l, 4));
+	if (ok && count == 6) {
+		Video.ToneName = tone;
+		Video.Scanlines = scanlines;
+	}
+	lua_pushboolean(l, ok);
+	return 1;
+}
+
+static int CclGetVideoRenderDrivers(lua_State *l)
+{
+	LuaCheckArgs(l, 0);
+	const int count = SDL_GetNumRenderDrivers();
+	lua_createtable(l, count, 0);
+	for (int i = 0; i < count; ++i) {
+		lua_pushstring(l, SDL_GetRenderDriver(i));
+		lua_rawseti(l, -2, i + 1);
+	}
+	return 1;
+}
+
+// The active renderer owns textures and possibly a GL context. Only apply
+// this preference at startup, when InitVideoSdl creates the next renderer.
+static int CclSetPreferredRenderer(lua_State *l)
+{
+	LuaCheckArgs(l, 1);
+	const std::string_view name = LuaToString(l, 1);
+	bool valid = name == "auto";
+	for (int i = 0; !valid && i < SDL_GetNumRenderDrivers(); ++i) {
+		valid = name == SDL_GetRenderDriver(i);
+	}
+	if (valid) {
+		Video.PreferredRenderer = name == "auto" ? std::string_view{} : name;
+	}
+	lua_pushboolean(l, valid);
+	return 1;
+}
+
+static int CclSetPreferredWindowScale(lua_State *l)
+{
+	LuaCheckArgs(l, 1);
+	const auto factor = lua_tonumber(l, 1);
+	const bool valid = lua_isnumber(l, 1) && factor >= 0 && factor <= 4 && factor == static_cast<int>(factor);
+	if (valid) {
+		Video.WindowScale = static_cast<int>(factor);
+	}
+	lua_pushboolean(l, valid);
+	return 1;
+}
+
+static int CclGetVideoPresentation(lua_State *l)
+{
+	LuaCheckArgs(l, 0);
+	int outW = 0, outH = 0, sync = 0;
+	SDL_RendererLogicalPresentation active = SDL_LOGICAL_PRESENTATION_DISABLED;
+	if (TheRenderer) {
+		SDL_GetRenderOutputSize(TheRenderer, &outW, &outH);
+		SDL_GetRenderLogicalPresentation(TheRenderer, nullptr, nullptr, &active);
+		SDL_GetRenderVSync(TheRenderer, &sync);
+	}
+	lua_createtable(l, 0, 14);
+	lua_pushinteger(l, Video.WindowScale);
+	lua_setfield(l, -2, "windowScale");
+	lua_pushstring(l, Video.ToneName.c_str());
+	lua_setfield(l, -2, "tone");
+	lua_pushboolean(l, Video.Scanlines);
+	lua_setfield(l, -2, "scanlines");
+	SDL_FRect rect{};
+	const bool visible = TheRenderer && SDL_GetRenderLogicalPresentationRect(TheRenderer, &rect)
+	                     && display::ShowScanlines(Video.Scanlines, Video.Height, rect.h);
+	lua_pushboolean(l, visible);
+	lua_setfield(l, -2, "scanlinesActive");
+	lua_pushstring(l, Video.PreferredRenderer.empty() ? "auto" : Video.PreferredRenderer.c_str());
+	lua_setfield(l, -2, "preferredRenderer");
+	lua_pushstring(l, TheRenderer ? SDL_GetRendererName(TheRenderer) : "");
+	lua_setfield(l, -2, "renderer");
+	lua_pushstring(l, Video.ScaleQuality.c_str());
+	lua_setfield(l, -2, "filter");
+	lua_pushboolean(l, Video.IntegerScaling);
+	lua_setfield(l, -2, "integer");
+	lua_pushboolean(l, active == SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+	lua_setfield(l, -2, "integerActive");
+	lua_pushboolean(l, Video.VSync);
+	lua_setfield(l, -2, "vsync");
+	lua_pushboolean(l, sync != 0);
+	lua_setfield(l, -2, "vsyncActive");
+	lua_pushboolean(l, Video.MovieAspect);
+	lua_setfield(l, -2, "movieAspect");
+	lua_pushinteger(l, outW);
+	lua_setfield(l, -2, "outputWidth");
+	lua_pushinteger(l, outH);
+	lua_setfield(l, -2, "outputHeight");
+	return 1;
 }
 
 void VideoCclRegister()
 {
 	lua_register(Lua, "SetVideoSyncSpeed", CclSetVideoSyncSpeed);
 	lua_register(Lua, "SetVideoScaleQuality", CclSetVideoScaleQuality);
+	lua_register(Lua, "GetVideoRenderDrivers", CclGetVideoRenderDrivers);
+	lua_register(Lua, "SetPreferredRenderer", CclSetPreferredRenderer);
+	lua_register(Lua, "SetPreferredWindowScale", CclSetPreferredWindowScale);
+	lua_register(Lua, "SetVideoPresentation", CclSetVideoPresentation);
+	lua_register(Lua, "GetVideoPresentation", CclGetVideoPresentation);
 }
 
 /*

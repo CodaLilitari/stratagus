@@ -44,6 +44,7 @@
 #include "stratagus.h"
 
 #include "movie.h"
+#include "display.h"
 
 #include "iolib.h"
 #include "network.h"
@@ -220,18 +221,32 @@ static void OggFree(OggData *data)
 	ogg_sync_clear(&data->sync);
 }
 
-/**
-**  Draw Ogg data to the overlay
-*/
-static void OutputTheora(OggData &data, SDL_Texture &yuv_overlay, SDL_FRect &rect)
+// The decoded planes include the encoder's macroblock padding. Upload only
+// the visible rectangle, including the chroma offset for 4:2:0 video.
+static bool UploadTheora(OggData &data, SDL_Texture &overlay)
 {
-	yuv_buffer yuv;
+	yuv_buffer frame{};
+	const auto &info = data.tinfo;
+	if (theora_decode_YUVout(&data.tstate, &frame) != 0 || info.pixelformat != OC_PF_420
+	    || info.offset_x + info.frame_width > static_cast<unsigned>(frame.y_width)
+	    || info.offset_y + info.frame_height > static_cast<unsigned>(frame.y_height)) {
+		return SDL_SetError("Invalid or unsupported Theora frame");
+	}
+	const int x = static_cast<int>(info.offset_x);
+	const int y = static_cast<int>(info.offset_y);
+	const auto uv = (y / 2) * frame.uv_stride + x / 2;
+	return SDL_UpdateYUVTexture(&overlay, nullptr,
+	                            frame.y + y * frame.y_stride + x, frame.y_stride,
+	                            frame.u + uv, frame.uv_stride, frame.v + uv, frame.uv_stride);
+}
 
-	theora_decode_YUVout(&data.tstate, &yuv);
-
-	SDL_UpdateYUVTexture(&yuv_overlay, nullptr, yuv.y, yuv.y_stride, yuv.u, yuv.uv_stride, yuv.v, yuv.uv_stride);
+static void OutputTheora(OggData &data, SDL_Texture &overlay, const SDL_FRect &rect)
+{
+	if (!UploadTheora(data, overlay)) {
+		return;
+	}
 	SDL_RenderClear(TheRenderer);
-	SDL_RenderTexture(TheRenderer, &yuv_overlay, nullptr, &rect);
+	SDL_RenderTexture(TheRenderer, &overlay, nullptr, &rect);
 	SDL_RenderPresent(TheRenderer);
 }
 
@@ -284,19 +299,11 @@ int PlayMovie(const std::string &name)
 	}
 
 	data.File = &f;
-	SDL_FRect rect;
-
-	if (data.tinfo.frame_width * 300 / 4 > data.tinfo.frame_height * 100) {
-		rect.w = videoWidth;
-		rect.h = videoWidth * data.tinfo.frame_height / data.tinfo.frame_width;
-		rect.x = 0;
-		rect.y = (videoHeight - rect.h) / 2;
-	} else {
-		rect.w = videoHeight * data.tinfo.frame_width / data.tinfo.frame_height;
-		rect.h = videoHeight;
-		rect.x = (videoWidth - rect.w) / 2;
-		rect.y = 0;
-	}
+	const auto &info = data.tinfo;
+	const SDL_FRect rect = display::FitMovie(videoWidth, videoHeight, Video.VerticalPixelSize,
+	                                        info.frame_width, info.frame_height,
+	                                        Video.MovieAspect ? info.aspect_numerator : 1,
+	                                        Video.MovieAspect ? info.aspect_denominator : 1);
 
 	sdl::TexturePtr yuv_overlay{SDL_CreateTexture(TheRenderer,
 	                                               SDL_PIXELFORMAT_YV12,
@@ -396,12 +403,9 @@ Movie::~Movie()
 // be letterboxed or resized while this fixed-size UI image is playing.
 static void RenderToSurface(SDL_Surface &surface, SDL_Texture *overlay, SDL_Texture *target, OggData &data)
 {
-	yuv_buffer yuv{};
-	theora_decode_YUVout(&data.tstate, &yuv);
 	SDL_Texture *previous = SDL_GetRenderTarget(TheRenderer);
 	sdl::SurfacePtr frame;
-	if (SDL_UpdateYUVTexture(overlay, nullptr, yuv.y, yuv.y_stride, yuv.u, yuv.uv_stride, yuv.v, yuv.uv_stride)
-	    && SDL_SetRenderTarget(TheRenderer, target)) {
+	if (UploadTheora(data, *overlay) && SDL_SetRenderTarget(TheRenderer, target)) {
 		if (SDL_RenderTexture(TheRenderer, overlay, nullptr, nullptr)) {
 			frame.reset(SDL_RenderReadPixels(TheRenderer, nullptr));
 		}

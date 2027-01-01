@@ -58,7 +58,8 @@ on Windows run
 | `-R software` or `-g` | Use the software renderer, including as a recovery option |
 
 The last command-line selection wins over `SDL_RENDER_DRIVER`. With no
-override, SDL selects a backend. An explicitly requested driver that cannot
+override, the game can supply a saved preference. If that driver is unavailable,
+the engine logs a warning and asks SDL to choose. An explicitly requested driver that cannot
 start reports an error and lists the compiled drivers. A compiled driver may
 still be unavailable on the current display. Check the `[Renderer]` line for
 the driver that actually ran. Only the OpenGL backend can run the bundled
@@ -67,6 +68,47 @@ GLSL effects.
 The window size (`-W`) is independent of the logical resolution (`-v`).
 For example, `-v 640x480 -W 1280x960` keeps the classic view at double
 size. Changing the game resolution instead can show more of the map.
+
+## Picture settings
+
+The companion Wargus menus expose these options under **Video Options**.
+During a match press **F5** and choose **Picture**. Preview changes the live
+image. Cancel restores the previous picture. OK saves the selection. Choosing
+a different renderer or window multiplier takes effect when the game starts again.
+
+| Control | What changes |
+| --- | --- |
+| Window on next launch | Request 1× through 4× the game size, or the largest whole multiple up to 4× that fits the desktop. The game reserves space for window borders. An explicit `-W` takes priority. |
+| Classic pixels | Nearest-neighbor sampling, the default |
+| Crisp pixel art | SDL pixel-art sampling for nonintegral output sizes |
+| Smooth | Linear interpolation |
+| Integer scaling | Center a whole-number enlargement. Fit the entire screen if even 1× would crop it |
+| Color profile | Original, more saturated colors, brighter midtones or higher contrast |
+| Scanlines | Darken alternate rows of the enlarged view. The effect waits until at least two output rows are available per game row |
+| Vertical sync | Request synchronization with the display. The driver can decline |
+| Movie aspect correction | Use the movie's pixel aspect ratio and center it within the window |
+
+For a 1920×1080 desktop, try a 640×480 game view with integer scaling for
+a centered 1280×960 picture. Turn integer scaling off and select Crisp pixel
+art to fill more of the display while keeping the same field of view.
+Screen colors and scanlines are applied to the game presentation. The
+underlying indexed art, palette animation, map and simulation are unchanged.
+
+### Lua interface
+
+- `GetVideoRenderDrivers()` lists compiled driver names.
+- `SetPreferredRenderer(name)` stores the next preference for this process.
+  Use `"auto"` for automatic selection. Game scripts persist their own choices.
+- `SetPreferredWindowScale(factor)` requests a whole-number window size at
+  startup. Use 1 to 4, or 0 for the largest that fits. The default is 1.
+  Read the preference in `GetVideoPresentation().windowScale`.
+- `SetVideoPresentation(filter, integer, vsync, movieAspect, tone, scanlines)`
+  applies the picture settings and returns success. Filter names are
+  `nearest`, `pixelart` and `linear`. Tone names are `original`, `rich`,
+  `lift` and `contrast`.
+- `GetVideoPresentation()` reports the requested settings, active `renderer`,
+  `preferredRenderer`, `outputWidth`, `outputHeight`, `integerActive`,
+  `vsyncActive` and `scanlinesActive`.
 
 ## Verification
 

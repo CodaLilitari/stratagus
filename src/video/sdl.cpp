@@ -36,6 +36,7 @@
 
 #include "stratagus.h"
 
+#include "display.h"
 #include "game.h"
 #include "network.h"
 #include "online_service.h"
@@ -82,6 +83,7 @@ SDL_Renderer *TheRenderer = nullptr; /// Internal screen
 SDL_Texture *TheTexture; /// Internal screen
 SDL_Surface *TheScreen; /// Internal screen
 
+static SDL_Texture *ScanlineTexture = nullptr; // owned by TheRenderer
 static SDL_Rect Rects[100];
 static int NumRects;
 
@@ -120,6 +122,7 @@ static void CleanUpVideoSdl()
 	if (TheRenderer) {
 		SDL_DestroyRenderer(TheRenderer);
 		TheTexture = nullptr; // owned by the renderer
+		ScanlineTexture = nullptr;
 		TheRenderer = nullptr;
 	}
 	if (TheWindow) {
@@ -165,7 +168,7 @@ void SetVideoSync()
 	}
 	if (TheRenderer) {
 		// Keep the timer-based frame limiter when the driver cannot switch vsync.
-		SDL_SetRenderVSync(TheRenderer, !Parameters::Instance.benchmark && fps >= CyclesPerSecond);
+		SDL_SetRenderVSync(TheRenderer, Video.VSync && !Parameters::Instance.benchmark && fps >= CyclesPerSecond);
 	}
 	SkipCycles = (static_cast<double>(fps) / CyclesPerSecond) - 1;
 
@@ -312,10 +315,6 @@ void InitVideoSdl()
 		Video.Width = 640;
 		Video.Height = 480;
 	}
-	if (!Video.WindowWidth || !Video.WindowHeight) {
-		Video.WindowWidth = Video.Width;
-		Video.WindowHeight = Video.Height;
-	}
 	if (!Video.Depth) {
 		Video.Depth = 32;
 	}
@@ -338,6 +337,20 @@ void InitVideoSdl()
 		ss >> y;     // Y
 		printf("[Window Pos] %d,%d\n", x, y);
 	}
+	// Explicit -W and SetWindowSize overrides win over saved zoom.
+	if (!Video.WindowWidth || !Video.WindowHeight) {
+		int zoom = 1;
+		if (Video.WindowScale != 1) {
+			const SDL_Point point{x, y};
+			const auto preferred = window_pos ? SDL_GetDisplayForPoint(&point) : 0;
+			SDL_Rect work{};
+			if (SDL_GetDisplayUsableBounds(preferred ? preferred : SDL_GetPrimaryDisplay(), &work)) {
+				zoom = display::WindowMultiplier(Video.Width, Video.Height, work.w, work.h, Video.WindowScale);
+			}
+		}
+		Video.WindowWidth = Video.Width * zoom;
+		Video.WindowHeight = Video.Height * zoom;
+	}
 	TheWindow = SDL_CreateWindow(win_title, Video.WindowWidth, Video.WindowHeight, flags);
 	if (TheWindow == nullptr) {
 		ErrorPrint("Couldn't set %dx%dx%d video mode: %s\n",
@@ -352,9 +365,19 @@ void InitVideoSdl()
 	}
 	SDL_StartTextInput(TheWindow);
 
-	// Let SDL choose by platform unless -R, -g or SDL_RENDER_DRIVER requests a driver.
+	// A command line or environment override takes precedence, including
+	// an explicit "-R auto". A saved preference may outlive the hardware.
 	const char *driver = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
-	TheRenderer = SDL_CreateRenderer(TheWindow, driver && *driver ? driver : nullptr);
+	if (!driver && !Video.PreferredRenderer.empty()) {
+		TheRenderer = SDL_CreateRenderer(TheWindow, Video.PreferredRenderer.c_str());
+		if (!TheRenderer) {
+			fprintf(stderr, "Saved renderer '%s' unavailable: %s. Trying automatic selection.\n",
+			        Video.PreferredRenderer.c_str(), SDL_GetError());
+		}
+	}
+	if (!TheRenderer) {
+		TheRenderer = SDL_CreateRenderer(TheWindow, driver && *driver ? driver : nullptr);
+	}
 	if (!TheRenderer) {
 		ErrorPrint("Couldn't create renderer '%s': %s\n", driver && *driver ? driver : "auto", SDL_GetError());
 		fprintf(stderr, "Available SDL render drivers:");
@@ -544,6 +567,9 @@ static void SdlDoEvent(const EventCallback &callbacks, SDL_Event &event)
 
 		case SDL_EVENT_WINDOW_RESIZED:
 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+			if (Video.IntegerScaling) {
+				Video.RefreshPresentation();
+			}
 			++SizeChangeCounter;
 			Invalidate();
 			break;
@@ -741,6 +767,54 @@ static void RenderBenchmarkOverlay()
 	SDL_SetRenderDrawColor(TheRenderer, 0, 0, 0, 255);
 }
 
+// Tone adjustments operate on a copy at upload, including in software mode.
+static bool UploadPixels(SDL_Texture *texture, const void *pixels, int pitch)
+{
+	if (Video.ToneName == "original") {
+		return SDL_UpdateTexture(texture, nullptr, pixels, pitch);
+	}
+	void *dst = nullptr;
+	int stride = 0;
+	if (!SDL_LockTexture(texture, nullptr, &dst, &stride)) {
+		return SDL_UpdateTexture(texture, nullptr, pixels, pitch);
+	}
+	display::Adjust(pixels, pitch, dst, stride, texture->w, texture->h, display::ParseTone(Video.ToneName));
+	SDL_UnlockTexture(texture);
+	return true;
+}
+
+// A single translucent stripe per logical row, drawn after scaling. Avoid
+// moire and dimming at 1x or below, including during live window resizes.
+static void DrawScanlines()
+{
+	SDL_FRect rect{};
+	if (!Video.Scanlines || !SDL_GetRenderLogicalPresentationRect(TheRenderer, &rect)
+	    || !display::ShowScanlines(true, Video.Height, rect.h)) {
+		return;
+	}
+	const int height = Video.Height * 2;
+	if (!ScanlineTexture || ScanlineTexture->h != height) {
+		sdl::TexturePtr lines{SDL_CreateTexture(TheRenderer, SDL_PIXELFORMAT_ARGB8888,
+		                                      SDL_TEXTUREACCESS_STATIC, 1, height)};
+		if (!lines || !SDL_SetTextureScaleMode(lines.get(), SDL_SCALEMODE_NEAREST)
+		    || !SDL_SetTextureBlendMode(lines.get(), SDL_BLENDMODE_BLEND)) {
+			return;
+		}
+		std::vector<Uint32> pixels(height);
+		for (int y = 1; y < height; y += 2) {
+			pixels[y] = 0x30000000u;
+		}
+		if (!SDL_UpdateTexture(lines.get(), nullptr, pixels.data(), sizeof(Uint32))) {
+			return;
+		}
+		if (ScanlineTexture) {
+			SDL_DestroyTexture(ScanlineTexture);
+		}
+		ScanlineTexture = lines.release();
+	}
+	SDL_RenderTexture(TheRenderer, ScanlineTexture, nullptr, nullptr);
+}
+
 void RealizeVideoMemory()
 {
 	++FrameCounter;
@@ -748,14 +822,14 @@ void RealizeVideoMemory()
 		return;
 	}
 	if (NumRects) {
-		//SDL_UpdateWindowSurfaceRects(TheWindow, Rects, NumRects);
-		SDL_UpdateTexture(TheTexture, nullptr, TheScreen->pixels, TheScreen->pitch);
+		if (!UploadPixels(TheTexture, TheScreen->pixels, TheScreen->pitch)) {
+			ErrorPrint("Video upload failed: %s\n", SDL_GetError());
+		}
 		if (!RenderWithShader(TheRenderer, TheWindow, TheTexture)) {
 			SDL_RenderClear(TheRenderer);
-			//for (int i = 0; i < NumRects; i++)
-			//    SDL_UpdateTexture(TheTexture, &Rects[i], TheScreen->pixels, TheScreen->pitch);
 			SDL_RenderTexture(TheRenderer, TheTexture, nullptr, nullptr);
 		}
+		DrawScanlines();
 		if (Parameters::Instance.benchmark) {
 			RenderBenchmarkOverlay();
 		}
@@ -851,6 +925,7 @@ void ToggleFullScreen()
 	if (SDL_SetWindowFullscreen(TheWindow, !fullScreen)) {
 		SDL_SyncWindow(TheWindow);
 		Video.FullScreen = (SDL_GetWindowFlags(TheWindow) & SDL_WINDOW_FULLSCREEN) != 0;
+		Video.RefreshPresentation();
 		Invalidate();
 	}
 }
