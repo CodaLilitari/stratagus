@@ -976,8 +976,8 @@ void CreateGame(const fs::path &filename, CMap *map)
 	UI.Load();
 
 	Map.Init();
+	PreprocessMap(); // Initialize seen tiles before caching terrain.
 	UI.Minimap.Create();
-	PreprocessMap();
 
 	//
 	// Sound part

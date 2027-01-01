@@ -158,11 +158,18 @@ static inline Uint8 *GetTileGraphicPixel(int xofs, int yofs, int mx, int my, int
 	return &pixels[x * bpp + y * Map.TileGraphic->getSurface()->pitch];
 }
 
+// Match the viewport even when the last known tile is tile zero.
+static int MinimapTile(const CMapField &field)
+{
+	return Editor.Running || ReplayRevealMap ? field.getGraphicTile() : field.playerInfo.SeenTile;
+}
+
 /**
 **  Update a mini-map from the tiles of the map.
 */
 void CMinimap::UpdateTerrain()
 {
+	terrainRevealed = Editor.Running || ReplayRevealMap;
 	int scalex = MinimapScaleX * SCALE_PRECISION / MINIMAP_FAC;
 	if (!scalex) {
 		scalex = 1;
@@ -190,7 +197,7 @@ void CMinimap::UpdateTerrain()
 	//
 	for (int my = YOffset; my < H - YOffset; ++my) {
 		for (int mx = XOffset; mx < W - XOffset; ++mx) {
-			const int tile = Map.Fields[Minimap2MapX[mx] + Minimap2MapY[my]].getGraphicTile();
+			const int tile = MinimapTile(Map.Fields[Minimap2MapX[mx] + Minimap2MapY[my]]);
 			const int xofs = PixelTileSize.x * (tile % tilepitch);
 			const int yofs = PixelTileSize.y * (tile / tilepitch);
 
@@ -276,10 +283,7 @@ void CMinimap::UpdateXY(const Vec2i &pos)
 				break;
 			}
 
-			int tile = Map.Fields[x + y].playerInfo.SeenTile;
-			if (!tile) {
-				tile = Map.Fields[x + y].getGraphicTile();
-			}
+			const int tile = MinimapTile(Map.Fields[x + y]);
 
 			const int xofs = PixelTileSize.x * (tile % tilepitch);
 			const int yofs = PixelTileSize.y * (tile / tilepitch);
@@ -383,6 +387,9 @@ void CMinimap::Update()
 	// Draw the terrain
 	//
 	if (WithTerrain) {
+		if (terrainRevealed != (Editor.Running || ReplayRevealMap)) {
+			UpdateTerrain();
+		}
 		SDL_BlitSurface(MinimapTerrainSurface, nullptr, MinimapSurface, nullptr);
 	}
 	const uint32_t fogColorSDL = FogOfWar->GetFogColorSDL();

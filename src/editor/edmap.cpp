@@ -177,7 +177,6 @@ void CEditor::SetTile(const Vec2i &pos, tile_index tileIdx)
 	mf.setTileIndex(Map.Tileset, tileIdx, 0, mf.getElevation());
 	mf.playerInfo.SeenTile = mf.getGraphicTile();
 
-	UI.Minimap.UpdateSeenXY(pos);
 	UI.Minimap.UpdateXY(pos);
 
 	UpdateMinimap = true;

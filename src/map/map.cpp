@@ -79,23 +79,10 @@ void CMap::MarkSeenTile(CMapField &mf)
 	}
 	mf.playerInfo.SeenTile = tile;
 
-#ifdef MINIMAP_UPDATE
-	//rb - GRRRRRRRRRRRR
-	const unsigned int index = &mf - Map.Fields.data();
-	const int y = index / Info.MapWidth;
-	const int x = index - (y * Info.MapWidth);
-	const Vec2i pos = {x, y}
-#endif
+	const int index = static_cast<int>(&mf - Fields.data());
+	const Vec2i pos(index % Info.MapWidth, index / Info.MapWidth);
 
-	if (this->Tileset.TileTypeTable.empty() == false) {
-#ifndef MINIMAP_UPDATE
-		//rb - GRRRRRRRRRRRR
-		const unsigned int index = &mf - Map.Fields.data();
-		const int y = index / Info.MapWidth;
-		const int x = index - (y * Info.MapWidth);
-		const Vec2i pos(x, y);
-#endif
-
+	if (!Tileset.TileTypeTable.empty()) {
 		//  Handle wood changes. FIXME: check if for growing wood correct?
 		if (tile == this->Tileset.getRemovedTreeTile()) {
 			FixNeighbors(MapFieldForest, 1, pos);
@@ -122,9 +109,8 @@ void CMap::MarkSeenTile(CMapField &mf)
 		}
 	}
 
-#ifdef MINIMAP_UPDATE
+	// Sight can change long after the real tile did, including first exploration.
 	UI.Minimap.UpdateXY(pos);
-#endif
 }
 
 /**
@@ -486,7 +472,6 @@ void CMap::FixTile(tile_flags type, int seen, const Vec2i &pos)
 			mf.setGraphicTile(removedtile);
 			mf.resetFlag(flags);
 			mf.Value = 0;
-			UI.Minimap.UpdateXY(pos);
 		}
 	} else if (seen && this->Tileset.isEquivalentTile(tile, mf.playerInfo.SeenTile)) { //Same Type
 		return;
@@ -498,12 +483,10 @@ void CMap::FixTile(tile_flags type, int seen, const Vec2i &pos)
 		}
 	}
 
-	//maybe isExplored
-	if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-		UI.Minimap.UpdateSeenXY(pos);
-		if (!seen) {
-			MarkSeenTile(mf);
-		}
+	if (!seen && mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
+		MarkSeenTile(mf);
+	} else {
+		UI.Minimap.UpdateXY(pos);
 	}
 }
 
@@ -572,13 +555,11 @@ void CMap::ClearWoodTile(const Vec2i &pos)
 				 | MapFieldUnpassable);
 	mf.Value = 0;
 
-	UI.Minimap.UpdateXY(pos);
 	FixNeighbors(MapFieldForest, 0, pos);
-
-	//maybe isExplored
 	if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-		UI.Minimap.UpdateSeenXY(pos);
 		MarkSeenTile(mf);
+	} else {
+		UI.Minimap.UpdateXY(pos);
 	}
 }
 
@@ -591,13 +572,11 @@ void CMap::ClearRockTile(const Vec2i &pos)
 	mf.resetFlag(MapFieldRocks | MapFieldUnpassable);
 	mf.Value = 0;
 
-	UI.Minimap.UpdateXY(pos);
 	FixNeighbors(MapFieldRocks, 0, pos);
-
-	//maybe isExplored
 	if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-		UI.Minimap.UpdateSeenXY(pos);
 		MarkSeenTile(mf);
+	} else {
+		UI.Minimap.UpdateXY(pos);
 	}
 }
 
@@ -643,7 +622,6 @@ void CMap::RegenerateForestTile(const Vec2i &pos)
 		topMf.playerInfo.SeenTile = topMf.getGraphicTile();
 		topMf.Value = 100; // TODO: Should be DefaultResourceAmounts[WoodCost] once all games are migrated
 		topMf.setFlag(MapFieldForest | MapFieldUnpassable);
-		UI.Minimap.UpdateSeenXY(pos + offset);
 		UI.Minimap.UpdateXY(pos + offset);
 
 
@@ -652,7 +630,6 @@ void CMap::RegenerateForestTile(const Vec2i &pos)
 		mf.playerInfo.SeenTile = mf.getGraphicTile();
 		mf.Value = 100; // TODO: Should be DefaultResourceAmounts[WoodCost] once all games are migrated
 		mf.setFlag(MapFieldForest | MapFieldUnpassable);
-		UI.Minimap.UpdateSeenXY(pos);
 		UI.Minimap.UpdateXY(pos);
 		if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
 			MarkSeenTile(mf);

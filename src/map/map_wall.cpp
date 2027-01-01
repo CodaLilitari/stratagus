@@ -140,10 +140,7 @@ void MapFixSeenWallTile(const Vec2i &pos)
 
 	if (mf.playerInfo.SeenTile != wallTile) { // Already there!
 		mf.playerInfo.SeenTile = wallTile;
-		// FIXME: can this only happen if seen?
-		if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-			UI.Minimap.UpdateSeenXY(pos);
-		}
+		UI.Minimap.UpdateXY(pos);
 	}
 }
 
@@ -187,7 +184,6 @@ void MapFixWallTile(const Vec2i &pos)
 		UI.Minimap.UpdateXY(pos);
 
 		if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-			UI.Minimap.UpdateSeenXY(pos);
 			Map.MarkSeenTile(mf);
 		}
 	}
@@ -224,7 +220,6 @@ void CMap::RemoveWall(const Vec2i &pos)
 	UI.Minimap.UpdateXY(pos);
 
 	if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-		UI.Minimap.UpdateSeenXY(pos);
 		this->MarkSeenTile(mf);
 	}
 }
@@ -265,7 +260,6 @@ void CMap::SetWall(const Vec2i &pos, bool humanwall)
 	}
 
 	if (mf.playerInfo.IsTeamVisible(*ThisPlayer)) {
-		UI.Minimap.UpdateSeenXY(pos);
 		this->MarkSeenTile(mf);
 	}
 }

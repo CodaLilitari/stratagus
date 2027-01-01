@@ -60,7 +60,6 @@ public:
 	void SetFogOpacityLevels(const uint8_t explored, const uint8_t revealed, const uint8_t unseen);
 
 	void UpdateXY(const Vec2i &pos);
-	void UpdateSeenXY(const Vec2i &) {}
 	void Update();
 	void Create();
 	void Destroy();
@@ -85,6 +84,7 @@ public:
 	bool UpdateCache = false;
 
 private:
+	bool terrainRevealed = false;
 	// MinimapScale:
 	// 32x32 64x64 96x96 128x128 256x256 512x512 ...
 	// *4 *2 *4/3   *1 *1/2 *1/4
