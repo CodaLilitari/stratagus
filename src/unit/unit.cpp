@@ -1386,6 +1386,9 @@ void UnitLost(CUnit &unit)
 void UnitClearOrders(CUnit &unit)
 {
 	unit.Orders.clear();
+	// A suspended resource order holds a reference to the worker itself.
+	// Once its orders are cleared it can never resume that job.
+	unit.SavedOrder.reset();
 	unit.Orders.push_back(COrder::NewActionStill());
 }
 
@@ -3384,6 +3387,10 @@ void CleanUnits()
 				unit->Remove(nullptr);
 			}
 			UnitClearOrders(*unit);
+		} else {
+			// Older saves can still have the last reference in SavedOrder.
+			// Drop it before Release(true) so Release cannot reenter itself.
+			unit->SavedOrder.reset();
 		}
 		unit->Release(true);
 	}
