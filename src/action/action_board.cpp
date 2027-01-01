@@ -250,6 +250,18 @@ static void EnterTransporter(CUnit &unit, COrder_Board &order)
 
 void COrder_Board::Execute(CUnit &unit) /* override */
 {
+	// A group can receive several boarding orders before the first ship fills up.
+	// Finish the current step before switching ships. Without a queued alternative,
+	// keep waiting for space on the requested transport.
+	if (!unit.Moving && !unit.Anim.Unbreakable && unit.Orders.size() > 1
+	    && unit.Orders[1]->Action == UnitAction::Board && unit.Orders[1]->IsValid()) {
+		const CUnit *transport = GetGoal();
+		if (!IsValid() || transport->BoardCount + unit.Type->BoardSize > transport->Type->MaxOnBoard) {
+			Finished = true;
+			return;
+		}
+	}
+
 	switch (this->State) {
 		// Wait for transporter
 		case State_WaitForTransporter:
