@@ -597,10 +597,10 @@ void CUnit::Init(const CUnitType &type)
 	}
 	ranges::fill(IndividualUpgrades, false);
 
-	// Set a heading for the unit if it Handles Directions
-	// Don't set a building heading, as only 1 construction direction
-	//   is allowed.
-	if (type.NumDirections > 1 && type.BoolFlag[NORANDOMPLACING_INDEX].value == false && !type.Building) {
+	// Saved units already have a direction and frame. Picking another heading
+	// before restoring them would advance the simulation's random state.
+	if (!SaveGameLoading && type.NumDirections > 1
+	    && !type.BoolFlag[NORANDOMPLACING_INDEX].value && !type.Building) {
 		Direction = (SyncRand() >> 8) & 0xFF; // random heading
 		UnitUpdateHeading(*this);
 	}
