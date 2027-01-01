@@ -40,6 +40,7 @@
 #include "animation.h"
 #include "commands.h"
 #include "construct.h"
+#include "game.h"
 #include "interface.h"
 #include "map.h"
 #include "netconnect.h"
@@ -616,7 +617,18 @@ static int CclUnit(lua_State *l)
 				lua_rawgeti(l, -1, k + 1);
 				CUnit *u = CclGetUnitFromRef(l);
 				lua_pop(l, 1);
-				u->AddInContainer(*unit);
+				if (SaveGameLoading) {
+					// SaveUnit writes the list in unload order. Inserting by board
+					// size again reverses ties and also depends on which units
+					// have been initialized so far.
+					if (!u || u == unit || u->Container) {
+						LuaError(l, "Invalid passenger in unit %d", slot);
+					}
+					u->Container = unit;
+					unit->InsideUnits.push_back(u);
+				} else {
+					u->AddInContainer(*unit);
+				}
 			}
 			lua_pop(l, 1);
 		} else if (value == "orders") {
@@ -708,7 +720,7 @@ static int CclUnit(lua_State *l)
 		MapMarkUnitSight(*unit);
 	}
 
-	if (!hadType && unit->Container) {
+	if (!SaveGameLoading && !hadType && unit->Container) {
 		// this unit was assigned to a container before it had a type, so we
 		// need to actually add it now, since only with a type do we know the
 		// BoardSize it takes up in the container
