@@ -1595,6 +1595,23 @@ static void CclParseBuildQueue(lua_State *l, PlayerAi &ai, int offset)
 			pos.y = -1;
 		}
 	}
+
+	lua_getfield(l, offset, "retry");
+	if (lua_istable(l, -1)) {
+		int index = 1;
+		for (auto &queue : ai.UnitTypeBuilt) {
+			lua_rawgeti(l, -1, index++);
+			if (!lua_isnil(l, -1)) {
+				const int wait = LuaToNumber(l, -1);
+				if (wait < 0) {
+					LuaError(l, "Invalid AI build retry cycle: %d", wait);
+				}
+				queue.Wait = wait;
+			}
+			lua_pop(l, 1);
+		}
+	}
+	lua_pop(l, 1);
 }
 
 /**

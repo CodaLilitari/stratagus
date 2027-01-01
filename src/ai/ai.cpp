@@ -377,6 +377,21 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 	//
 	file.printf("  \"building\", {");
 	const size_t UnitTypeBuiltCount = ai.UnitTypeBuilt.size();
+	// The positional list contains optional "onpos" fields. Index retry
+	// times by request, leaving that list intact for older loaders.
+	bool hasRetry = false;
+	for (size_t i = 0; i < UnitTypeBuiltCount; ++i) {
+		if (const auto wait = ai.UnitTypeBuilt[i].Wait) {
+			if (!hasRetry) {
+				file.printf("retry = {");
+				hasRetry = true;
+			}
+			file.printf("[%u] = %lu, ", static_cast<unsigned int>(i + 1), wait);
+		}
+	}
+	if (hasRetry) {
+		file.printf("}, ");
+	}
 	for (size_t i = 0; i != UnitTypeBuiltCount; ++i) {
 		const AiBuildQueue &queue = ai.UnitTypeBuilt[i];
 		/* rb - for backward compatibility of save format we have to put it first */
