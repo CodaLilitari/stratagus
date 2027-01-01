@@ -170,6 +170,9 @@ void COrder_Attack::Save(CFile &file, const CUnit &unit) const /* override */
 	if (this->HasGoal()) {
 		file.printf(" \"goal\", \"%s\",", UnitReference(*this->GetGoal()).c_str());
 	}
+	if (const CUnit *target = this->offeredTarget) {
+		file.printf(" \"offered-target\", \"%s\",", UnitReference(*target).c_str());
+	}
 	file.printf(" \"tile\", {%d, %d},", this->goalPos.x, this->goalPos.y);
 	file.printf(" \"amove-tile\", {%d, %d},", this->attackMovePos.x, this->attackMovePos.y);
 	file.printf(" \"state\", %d", this->State);
@@ -185,6 +188,11 @@ bool COrder_Attack::ParseSpecificData(lua_State *l,
 	if (value == "state") {
 		++j;
 		this->State = LuaToNumber(l, -1, j + 1);
+	} else if (value == "offered-target") {
+		++j;
+		lua_rawgeti(l, -1, j + 1);
+		this->offeredTarget = CclGetUnitFromRef(l);
+		lua_pop(l, 1);
 	} else if (value == "min-range") {
 		++j;
 		this->MinRange = LuaToNumber(l, -1, j + 1);
