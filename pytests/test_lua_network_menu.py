@@ -4,20 +4,23 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 GAME_MENUS = [
     p for p in (
         Path("games/wargus/scripts/menus/network.lua"),
         Path("games/war1gus/scripts/menus/network.lua"),
-    ) if p.exists()
+    ) if (REPO_ROOT / p).is_file()
 ]
+pytestmark = pytest.mark.skipif(not GAME_MENUS, reason="No network menu scripts under games/")
 
 
 def test_network_menu_lua_syntax(repo_root: Path, lua51: str):
     for relpath in GAME_MENUS:
-        script = repo_root / relpath
         result = subprocess.run(
-            [lua51, "-e", f'assert(loadfile("{script}"))'],
+            [lua51, "-e", f'assert(loadfile("{relpath.as_posix()}"))'],
             cwd=repo_root,
             text=True,
             stdout=subprocess.PIPE,
