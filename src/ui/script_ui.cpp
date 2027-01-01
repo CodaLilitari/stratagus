@@ -678,15 +678,21 @@ static int CclDefineViewports(lua_State *l)
 		if (value == "mode") {
 			UI.ViewportMode = (ViewportModeType)LuaToNumber(l, j + 1);
 		} else if (value == "viewport") {
-			if (!lua_istable(l, j + 1) && lua_rawlen(l, j + 1) != 3) {
+			if (i >= MAX_NUM_VIEWPORTS || !lua_istable(l, j + 1) || lua_rawlen(l, j + 1) != 3) {
 				LuaError(l, "incorrect argument");
 			}
 			UI.Viewports[i].MapPos.x = LuaToNumber(l, j + 1, 1);
 			UI.Viewports[i].MapPos.y = LuaToNumber(l, j + 1, 2);
 			const int slot = LuaToNumber(l, j + 1, 3);
-			if (slot != -1) {
-				UI.Viewports[i].Unit = &UnitManager->GetSlotUnit(slot);
+			UI.Viewports[i].Unit = slot == -1 ? nullptr : &UnitManager->GetSlotUnit(slot);
+			// Older saves store the top-left tile only.
+			UI.Viewports[i].Offset = {0, 0};
+			lua_getfield(l, j + 1, "offset");
+			if (lua_istable(l, -1)) {
+				UI.Viewports[i].Offset.x = LuaToNumber(l, -1, 1);
+				UI.Viewports[i].Offset.y = LuaToNumber(l, -1, 2);
 			}
+			lua_pop(l, 1);
 			++i;
 		} else {
 			LuaError(l, "Unsupported tag: %s", value.data());

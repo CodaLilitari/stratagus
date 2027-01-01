@@ -39,6 +39,7 @@
 #include "ui.h"
 
 #include "font.h"
+#include "game.h"
 #include "interface.h"
 #include "iolib.h"
 #include "map.h"
@@ -196,7 +197,12 @@ void InitUserInterface()
 
 	UI.SelectedViewport = UI.Viewports;
 
-	SetViewportMode(VIEWPORT_SINGLE);
+	if (SaveGameLoading && UI.NumViewports) {
+		SetNewViewportMode(UI.ViewportMode);
+		SetViewportMode(NewViewportMode);
+	} else {
+		SetViewportMode(VIEWPORT_SINGLE);
+	}
 
 	UI.CompletedBarColor = Video.MapRGB(TheScreen->format, UI.CompletedBarColorRGB);
 	UI.ViewportCursorColor = ColorWhite;
@@ -286,8 +292,12 @@ static void SaveViewports(CFile &file, const CUserInterface &ui)
 	file.printf("DefineViewports(\"mode\", %d", ui.ViewportMode);
 	for (size_t i = 0; i < ui.NumViewports; ++i) {
 		const CViewport &vp = ui.Viewports[i];
-		file.printf(",\n  \"viewport\", {%d, %d, %d}", vp.MapPos.x, vp.MapPos.y,
-					vp.Unit ? UnitNumber(*vp.Unit) : -1);
+		file.printf(",\n  \"viewport\", {%d, %d, %d", vp.MapPos.x, vp.MapPos.y,
+		            vp.Unit ? UnitNumber(*vp.Unit) : -1);
+		if (vp.Offset.x || vp.Offset.y) {
+			file.printf(", offset = {%d, %d}", vp.Offset.x, vp.Offset.y);
+		}
+		file.printf("}");
 	}
 	file.printf(")\n\n");
 }
@@ -398,6 +408,13 @@ static void FinishViewportModeConfiguration(CViewport new_vps[], unsigned int nu
 {
 	//  Compute location of the viewport using oldviewport
 	for (unsigned int i = 0; i < num_vps; ++i) {
+		// Saved viewports have map positions but no screen rectangles yet.
+		// Apply their positions by index and let Set clip to the new geometry.
+		if (SaveGameLoading && i < UI.NumViewports) {
+			new_vps[i].MapPos = UI.Viewports[i].MapPos;
+			new_vps[i].Offset = UI.Viewports[i].Offset;
+			continue;
+		}
 		new_vps[i].MapPos.x = 0;
 		new_vps[i].MapPos.y = 0;
 		const CViewport *vp = GetViewport(new_vps[i].GetTopLeftPos());
