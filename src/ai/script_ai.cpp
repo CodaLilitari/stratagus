@@ -1640,8 +1640,33 @@ static int CclDefineAiPlayer(lua_State *l)
 				LuaError(l, "incorrect argument");
 			}
 			const int subargs = lua_rawlen(l, j + 1);
-			[[maybe_unused]]const int cclforceIdx = LuaToNumber(l, j + 1, 1);
-			const int forceIdx = ai.Force.FindFreeForce(AiForceRole::Default);
+			// Internal attack forces start at a higher slot, leaving gaps. GroupId
+			// and the AI script must keep referring to the slots saved on disk.
+			const int forceIdx = LuaToNumber(l, j + 1, 1);
+			if (forceIdx < 0 || static_cast<size_t>(forceIdx) > ai.Force.Size()) {
+				LuaError(l, "Invalid force slot: %d", forceIdx);
+			}
+			if (static_cast<size_t>(forceIdx) == ai.Force.Size()) {
+				ai.Force.FindFreeForce(AiForceRole::Default, forceIdx);
+			}
+			auto number = [&](const char *key, int fallback) {
+				lua_getfield(l, j + 1, key);
+				const int result = lua_isnil(l, -1) ? fallback : LuaToNumber(l, -1);
+				lua_pop(l, 1);
+				return result;
+			};
+			const int script = number("script", -1);
+			if (script < -1 || script >= AI_MAX_FORCES) {
+				LuaError(l, "Invalid force script: %d", script);
+			}
+			if (script != -1) {
+				ai.Force.RestoreScriptForce(script, forceIdx);
+			}
+			auto &force = ai.Force[forceIdx];
+			force.FormerForce = number("former", -1);
+			force.HomePos.x = number("home_x", -1);
+			force.HomePos.y = number("home_y", -1);
+			force.WaitOnRallyPoint = number("rally_wait", AI_WAIT_ON_RALLY_POINT);
 
 			for (int k = 1; k < subargs; ++k) {
 				std::string_view value = LuaToString(l, j + 1, k + 1);

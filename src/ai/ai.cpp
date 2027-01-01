@@ -306,6 +306,20 @@ static void SaveAiPlayer(CFile &file, int plynr, const PlayerAi &ai)
 		}
 		file.printf("},\n    \"state\", %d, \"goalx\", %d, \"goaly\", %d,",
 					static_cast<int>(ai.Force[i].State), ai.Force[i].GoalPos.x, ai.Force[i].GoalPos.y);
+		// Older loaders ignore named fields in each force's positional table.
+		if (const auto script = ai.Force.GetScriptIndex(static_cast<unsigned int>(i))) {
+			file.printf(" script = %u,", *script);
+		}
+		const auto &force = ai.Force[i];
+		if (force.FormerForce != -1) {
+			file.printf(" former = %d,", force.FormerForce);
+		}
+		if (force.HomePos != Vec2i(-1, -1)) {
+			file.printf(" home_x = %d, home_y = %d,", force.HomePos.x, force.HomePos.y);
+		}
+		if (force.WaitOnRallyPoint != AI_WAIT_ON_RALLY_POINT) {
+			file.printf(" rally_wait = %d,", force.WaitOnRallyPoint);
+		}
 		file.printf("},\n");
 	}
 
