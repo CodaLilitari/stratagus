@@ -35,6 +35,7 @@
 --  Includes
 ----------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <numeric>
 
 #include "stratagus.h"
@@ -317,12 +318,18 @@ void HandleSoundEvent(SDL_Event &event)
 **
 **  @param channel  Channel to set
 **  @param volume   New volume 0-255, <0 will not set the volume
+**  @param quiet    Halve the final mixer volume for an offscreen effect
 **
 **  @return         Current volume of the channel, -1 for error
 */
-int SetChannelVolume(int channel, int volume)
+int SetChannelVolume(int channel, int volume, bool quiet)
 {
-	return Mix_Volume(channel, volume * VolumeScale);
+	int gain = volume * VolumeScale;
+	if (quiet && gain > 0) {
+		// Apply the reduction after saturation, even at maximum effects volume.
+		gain = std::min(gain, MIX_MAX_VOLUME) / 2;
+	}
+	return Mix_Volume(channel, gain);
 }
 
 /**

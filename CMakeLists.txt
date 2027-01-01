@@ -546,6 +546,7 @@ set(stratagus_tests_SRCS
 	tests/stratagus/test_pathfinder.cpp
 	tests/stratagus/test_shared_vision.cpp
 	tests/stratagus/test_shared_vision_stress.cpp
+	tests/stratagus/test_sound_offscreen.cpp
 	tests/stratagus/test_resource_cleanup.cpp
 	tests/stratagus/test_trigger.cpp
 	tests/stratagus/test_unitptr.cpp

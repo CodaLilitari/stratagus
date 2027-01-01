@@ -47,6 +47,8 @@
 #include "video.h"
 #include "widgets.h"
 
+#include <algorithm>
+
 /*----------------------------------------------------------------------------
 --  Variables
 ----------------------------------------------------------------------------*/
@@ -192,6 +194,24 @@ static std::shared_ptr<CSound> ChooseUnitVoiceSound(const CUnit &unit, EUnitVoic
 	return nullptr;
 }
 
+bool ShouldQuietSound(const PixelPos &position, const PixelSize &size, unsigned char range)
+{
+	if (!Preference.QuietOffscreenSounds || range == INFINITE_SOUND_RANGE || UI.NumViewports == 0) {
+		return false;
+	}
+	for (unsigned int i = 0; i < UI.NumViewports; ++i) {
+		const CViewport &view = UI.Viewports[i];
+		const PixelPos p = view.MapToScreenPixelPos(position);
+		// A single visible pixel counts. A zero-sized source is a point.
+		if (p.x <= view.GetBottomRightPos().x && p.y <= view.GetBottomRightPos().y
+		    && p.x + std::max(1, size.x) > view.GetTopLeftPos().x
+		    && p.y + std::max(1, size.y) > view.GetTopLeftPos().y) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
 **  Compute a suitable volume for something taking place at a given
 **  distance from the current view point.
@@ -266,7 +286,11 @@ void PlayUnitSound(const CUnit &unit, EUnitVoice voice, bool sampleUnique)
 	if (channel == -1) {
 		return;
 	}
-	SetChannelVolume(channel, VolumeForDistance(ViewPointDistanceToUnit(unit), sound->Range));
+	// Keep orders, help calls and completion messages at their normal levels.
+	const bool effect = voice == EUnitVoice::Dying || voice == EUnitVoice::Docking;
+	const bool quiet = effect
+	                   && ShouldQuietSound(unit.GetMapPixelPosTopLeft(), unit.Type->GetPixelSize(), sound->Range);
+	SetChannelVolume(channel, VolumeForDistance(ViewPointDistanceToUnit(unit), sound->Range), quiet);
 	SetChannelStereo(channel, CalculateStereo(unit));
 	const CUnitType &type = *unit.Type;
 	if (!type.Portrait.Anims.empty() && type.Portrait.Talking && type.Portrait.Anims[0]) {
@@ -299,7 +323,8 @@ void PlayUnitSound(const CUnit &unit, CSound *sound)
 	if (channel == -1) {
 		return;
 	}
-	SetChannelVolume(channel, volume);
+	const bool quiet = ShouldQuietSound(unit.GetMapPixelPosTopLeft(), unit.Type->GetPixelSize(), sound->Range);
+	SetChannelVolume(channel, volume, quiet);
 	SetChannelStereo(channel, CalculateStereo(unit));
 }
 
@@ -330,7 +355,7 @@ void PlayMissileSound(const Missile &missile, CSound *sound)
 	if (channel == -1) {
 		return;
 	}
-	SetChannelVolume(channel, volume);
+	SetChannelVolume(channel, volume, ShouldQuietSound(missile.position, missile.Type->size, sound->Range));
 	SetChannelStereo(channel, stereo);
 }
 

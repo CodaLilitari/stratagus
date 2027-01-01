@@ -29,6 +29,7 @@ class CPreference
 	bool GrayscaleIcons;
 	bool IconsShift;
 	bool StereoSound;
+	bool QuietOffscreenSounds;
 	bool MineNotifications;
 	bool DeselectInMine;
 	bool NoStatusLineTooltips;
