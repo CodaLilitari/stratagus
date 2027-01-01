@@ -1118,9 +1118,12 @@ void CUnit::Place(const Vec2i &pos)
 	}
 	Removed = 0;
 	UnitInXY(*this, pos);
-	// Pathfinding info.
-	MarkUnitFieldFlags(*this);
-	// Tha cache list.
+	// LetUnitDie keeps the death animation in the map cache without
+	// blocking movement. Keep the saved field flags on reload as well.
+	if (!SaveGameLoading || CurrentAction() != UnitAction::Die) {
+		MarkUnitFieldFlags(*this);
+	}
+	// Keep dying units in the cache for rendering and spells.
 	Map.Insert(*this);
 	//  Calculate the seen count.
 	UnitCountSeen(*this);
