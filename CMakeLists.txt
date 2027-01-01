@@ -544,6 +544,7 @@ set(stratagus_tests_SRCS
 	tests/stratagus/test_luacallback.cpp
 	tests/stratagus/test_missile_fire.cpp
 	tests/stratagus/test_pathfinder.cpp
+	tests/stratagus/test_sound_pan.cpp
 	tests/stratagus/test_shared_vision.cpp
 	tests/stratagus/test_shared_vision_stress.cpp
 	tests/stratagus/test_resource_cleanup.cpp

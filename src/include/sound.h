@@ -37,6 +37,7 @@
 ----------------------------------------------------------------------------*/
 
 #include "unitsound.h"
+#include "vec2i.h"
 
 #include <SDL.h>
 #include <SDL_mixer.h>
@@ -46,6 +47,7 @@
 ----------------------------------------------------------------------------*/
 
 class CUnit;
+class CViewport;
 class Missile;
 class LuaActionListener;
 
@@ -174,6 +176,9 @@ extern int DistanceSilent;
 **  @return       volume for given distance (0..??)
 */
 unsigned char VolumeForDistance(unsigned short d, unsigned char range);
+
+/// Pan a sound at a map pixel position from left (-128) to right (127).
+int CalculateSoundPan(const CViewport &viewport, const PixelPos &position);
 
 /// Play a unit sound
 extern void PlayUnitSound(const CUnit &, EUnitVoice, bool sampleUnique = false);

@@ -47,6 +47,8 @@
 #include "video.h"
 #include "widgets.h"
 
+#include <algorithm>
+
 /*----------------------------------------------------------------------------
 --  Variables
 ----------------------------------------------------------------------------*/
@@ -222,16 +224,15 @@ unsigned char VolumeForDistance(unsigned short d, unsigned char range)
 	}
 }
 
-/**
-**  Calculate the stereo value for a unit
-*/
-static char CalculateStereo(const CUnit &unit)
+int CalculateSoundPan(const CViewport &viewport, const PixelPos &position)
 {
-	int stereo = ((unit.tilePos.x * PixelTileSize.x + unit.Type->TileWidth * PixelTileSize.x / 2 +
-				   unit.IX - UI.SelectedViewport->MapPos.x * PixelTileSize.x) * 256 /
-				  ((UI.SelectedViewport->MapWidth - 1) * PixelTileSize.x)) - 128;
-	clamp(&stereo, -128, 127);
-	return stereo;
+	// Both edges are inclusive. GetPixelSize returns the distance between them.
+	const int span = viewport.GetPixelSize().x;
+	if (span <= 0) {
+		return 0;
+	}
+	const int x = viewport.MapToScreenPixelPos(position).x - viewport.GetTopLeftPos().x;
+	return std::clamp((x * 256 + span / 2) / span - 128, -128, 127);
 }
 
 /**
@@ -267,7 +268,7 @@ void PlayUnitSound(const CUnit &unit, EUnitVoice voice, bool sampleUnique)
 		return;
 	}
 	SetChannelVolume(channel, VolumeForDistance(ViewPointDistanceToUnit(unit), sound->Range));
-	SetChannelStereo(channel, CalculateStereo(unit));
+	SetChannelStereo(channel, CalculateSoundPan(*UI.SelectedViewport, unit.GetMapPixelPosCenter()));
 	const CUnitType &type = *unit.Type;
 	if (!type.Portrait.Anims.empty() && type.Portrait.Talking && type.Portrait.Anims[0]) {
 		type.Portrait.Anims[type.Portrait.CurrAnim]->Reset();
@@ -300,7 +301,7 @@ void PlayUnitSound(const CUnit &unit, CSound *sound)
 		return;
 	}
 	SetChannelVolume(channel, volume);
-	SetChannelStereo(channel, CalculateStereo(unit));
+	SetChannelStereo(channel, CalculateSoundPan(*UI.SelectedViewport, unit.GetMapPixelPosCenter()));
 }
 
 /**
@@ -314,11 +315,6 @@ void PlayMissileSound(const Missile &missile, CSound *sound)
 	if (!sound) {
 		return;
 	}
-	int stereo = ((missile.position.x + (missile.Type->G ? missile.Type->G->Width / 2 : 0) +
-				   UI.SelectedViewport->MapPos.x * PixelTileSize.x) * 256 /
-				  ((UI.SelectedViewport->MapWidth - 1) * PixelTileSize.x)) - 128;
-	clamp(&stereo, -128, 127);
-
 	Origin source = {nullptr, 0};
 	const unsigned char volume =
 		VolumeForDistance(ViewPointDistanceToMissile(missile), sound->Range);
@@ -331,7 +327,8 @@ void PlayMissileSound(const Missile &missile, CSound *sound)
 		return;
 	}
 	SetChannelVolume(channel, volume);
-	SetChannelStereo(channel, stereo);
+	const PixelPos position = missile.position + missile.Type->size / 2;
+	SetChannelStereo(channel, CalculateSoundPan(*UI.SelectedViewport, position));
 }
 
 /**
