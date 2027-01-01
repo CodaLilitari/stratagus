@@ -1522,7 +1522,9 @@ static int CclSavedGameInfo(lua_State *l)
 				LuaError(l, "SaveFile too long");
 			}
 			ranges::copy(filename, CurrentMapPath);
-			if (LuaLoadFile(fs::path(StratagusLibPath) / filename) == -1) {
+			CurrentMapPath[filename.size()] = '\0';
+			// Match CreateGame's search path for relative map presentations.
+			if (LuaLoadFile(LibraryFileName(CurrentMapPath)) == -1) {
 				ErrorPrint("Load failed: '%s'\n", filename.data());
 			}
 		} else if (value == "SyncHash") {
