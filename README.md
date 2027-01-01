@@ -1,16 +1,18 @@
-# Stratagus · Coda Preview 4
+# Stratagus · Coda Preview 5
 
-**Playing Warcraft II?** [Download the matching Wargus update](https://github.com/CodaLilitari/wargus/releases/tag/coda-preview-4). It already includes this engine and needs your own extracted game data.
+**Playing Warcraft II?** [Download the matching Wargus update](https://github.com/CodaLilitari/wargus/releases/tag/coda-preview-5). It already includes this engine and needs your own extracted game data.
 
-**Building or testing the engine?** [Get the Windows x64 engine](https://github.com/CodaLilitari/stratagus/releases/tag/coda-preview-4) or follow the [source and verification guide](doc/CodaPreview4.md). The binaries are unsigned community previews.
+**Building or testing the engine?** [Get the Windows x64 engine](https://github.com/CodaLilitari/stratagus/releases/tag/coda-preview-5) or follow the [source and verification guide](doc/CodaPreview5.md). The Windows ZIPs include separate signature files on the release page. The executables have no Authenticode signature.
 
-This fork uses SDL3 for input, audio and presentation on the [Preview 4 tag](https://github.com/CodaLilitari/stratagus/tree/coda-preview-4). Windows choices include Direct3D 11, Direct3D 12, Vulkan, OpenGL and software rendering. The CPU still draws the logical playfield. A game can opt into locally prepared media and expose picture settings in its menus.
+This fork uses SDL3 for input, audio and presentation on the [Preview 5 tag](https://github.com/CodaLilitari/stratagus/tree/coda-preview-5). Windows choices include Direct3D 11, Direct3D 12, Vulkan, OpenGL and software rendering. The CPU still draws the logical playfield. A game can opt into locally prepared media and expose picture settings in its menus.
 
-- [Build settings and renderer switches](https://github.com/CodaLilitari/stratagus/blob/coda-preview-4/doc/SDL3.md)
-- [Local texture, voice and movie packs](https://github.com/CodaLilitari/stratagus/blob/coda-preview-4/doc/LocalMedia.md)
-- [Matching Wargus source](https://github.com/CodaLilitari/wargus/tree/coda-preview-4)
+- [Build settings and renderer switches](https://github.com/CodaLilitari/stratagus/blob/coda-preview-5/doc/SDL3.md)
+- [Local texture, voice and movie packs](https://github.com/CodaLilitari/stratagus/blob/coda-preview-5/doc/LocalMedia.md)
+- [Matching Wargus source](https://github.com/CodaLilitari/wargus/tree/coda-preview-5)
 
 The default branch keeps the upstream code baseline with these fork notes. Check out the tag to compile the preview.
+
+**Preview 5** lets AI workers retry interrupted builds. The matching Wargus scripts also limit planned expansions and barracks in Land Attack. [Automatic updates](https://github.com/CodaLilitari/wargus/blob/coda-preview-5/tools/coda-update/README.md) are off by default. Open **Manage Updates.cmd** to opt in, check once or roll back.
 
 ---
 
