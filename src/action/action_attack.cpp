@@ -718,6 +718,11 @@ void COrder_Attack::MoveToTarget(CUnit &unit)
 	/// Order may be set as finished by outside code while playing animation.
 	/// In this case we must not execute code of MoveToTarget
 	if (unit.Anim.Unbreakable || this->Finished) {
+		// Attack-move cannot search during an unbreakable step. Count these cycles
+		// toward the next search, or slow units may travel several tiles between scans.
+		if (Sleep > 0 && !HasGoal() && IsAutoTargeting()) {
+			--Sleep;
+		}
 		return;
 	}
 	if (IsMovingToAttackPos()) {
