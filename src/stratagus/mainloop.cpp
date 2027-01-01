@@ -353,7 +353,9 @@ static void DisplayLoop()
 	//
 	// Map scrolling
 	//
-	DoScrollArea(MouseScrollState | KeyScrollState, (KeyModifiers & ModifierControl) != 0, MouseScrollState == 0 && KeyScrollState > 0);
+	const bool keyboard = MouseScrollState == ScrollNone && KeyScrollState != ScrollNone;
+	const bool fast = (KeyModifiers & ModifierControl) && (keyboard || UI.FastEdgeScroll);
+	DoScrollArea(MouseScrollState | KeyScrollState, fast, keyboard);
 
 	ColorCycle();
 

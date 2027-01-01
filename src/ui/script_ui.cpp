@@ -143,6 +143,21 @@ static int CclGetMouseScrollSpeed(lua_State *l)
 	return 1;
 }
 
+/// Toggle additional acceleration when holding Control at a screen edge.
+static int CclSetFastEdgeScroll(lua_State *l)
+{
+	LuaCheckArgs(l, 1);
+	UI.FastEdgeScroll = LuaToBoolean(l, 1);
+	return 0;
+}
+
+static int CclGetFastEdgeScroll(lua_State *l)
+{
+	LuaCheckArgs(l, 0);
+	lua_pushboolean(l, UI.FastEdgeScroll);
+	return 1;
+}
+
 /**
 **  Set speed of middle-mouse scroll
 **
@@ -164,7 +179,7 @@ static int CclGetMouseScrollSpeedDefault(lua_State *l)
 {
 	LuaCheckArgs(l, 0);
 	lua_pushnumber(l, UI.MouseScrollSpeedDefault);
-	return 0;
+	return 1;
 }
 
 /**
@@ -188,7 +203,7 @@ static int CclGetMouseScrollSpeedControl(lua_State *l)
 {
 	LuaCheckArgs(l, 0);
 	lua_pushnumber(l, UI.MouseScrollSpeedControl);
-	return 0;
+	return 1;
 }
 
 /**
@@ -1280,6 +1295,8 @@ void UserInterfaceCclRegister()
 	lua_register(Lua, "GetKeyScrollSpeed", CclGetKeyScrollSpeed);
 	lua_register(Lua, "SetMouseScrollSpeed", CclSetMouseScrollSpeed);
 	lua_register(Lua, "GetMouseScrollSpeed", CclGetMouseScrollSpeed);
+	lua_register(Lua, "SetFastEdgeScroll", CclSetFastEdgeScroll);
+	lua_register(Lua, "GetFastEdgeScroll", CclGetFastEdgeScroll);
 	lua_register(Lua, "SetMouseScrollSpeedDefault", CclSetMouseScrollSpeedDefault);
 	lua_register(Lua, "GetMouseScrollSpeedDefault", CclGetMouseScrollSpeedDefault);
 	lua_register(Lua, "SetMouseScrollSpeedControl", CclSetMouseScrollSpeedControl);
