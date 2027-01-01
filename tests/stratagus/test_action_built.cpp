@@ -33,6 +33,10 @@
 #include "unit.h"
 #include "action/action_built.h"
 #include "construct.h"
+#include "../../src/ai/ai_local.h"
+#include "commands.h"
+#include "map.h"
+#include "player.h"
 
 class tested_COrder_Built : public COrder_Built
 {
@@ -250,4 +254,56 @@ TEST_CASE("COrder_Built Frame")
 		CHECK(order.testUpdateConstrFrame_Percent(unit,   0) == 7);
 		CHECK(order.testUpdateConstrFrame_Percent(unit, 100) == 7);
 	}
+}
+
+TEST_CASE("Interrupting an AI builder releases its reservation before a foundation exists")
+{
+	CUnitType building;
+	building.BoolFlag.resize(UnitTypeVar.GetNumberBoolFlag());
+	CPlayer player;
+	player.AiEnabled = true;
+	player.Ai = std::make_unique<PlayerAi>();
+	player.Ai->Player = &player;
+	AiBuildQueue &request = player.Ai->UnitTypeBuilt.emplace_back();
+	request.Type = &building;
+	request.Want = 2;
+	request.Made = 2;
+
+	CUnitType workerType;
+	CUnit worker;
+	worker.Type = &workerType;
+	worker.Player = &player;
+	const auto width = Map.Info.MapWidth;
+	const auto height = Map.Info.MapHeight;
+	Map.Info.MapWidth = Map.Info.MapHeight = 32;
+	auto order = COrder::NewActionBuild(worker, {8, 8}, building);
+	Map.Info.MapWidth = width;
+	Map.Info.MapHeight = height;
+
+	unsigned expected = 1;
+	SUBCASE("walking to the site") {}
+	SUBCASE("queued behind the current order") {
+		worker.Orders.push_back(COrder::NewActionStill());
+	}
+	SUBCASE("already accounted for") {
+		order->Finished = true;
+		expected = 2;
+	}
+	SUBCASE("human control") {
+		player.AiEnabled = false;
+		expected = 2;
+	}
+	worker.Orders.push_back(std::move(order));
+
+	// A forced move and Stop both flush pending orders. The first order
+	// stays in the list until the next tick, so a second flush must be safe.
+	CommandStopUnit(worker);
+	CHECK(request.Made == expected);
+	CommandStopUnit(worker);
+	CHECK(request.Made == expected);
+	if (player.AiEnabled) {
+		worker.CurrentOrder()->AiUnitKilled(worker);
+		CHECK(request.Made == expected);
+	}
+	CHECK(request.Want == 2);
 }

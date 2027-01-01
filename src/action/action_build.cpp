@@ -178,7 +178,7 @@ void COrder_Build::AiUnitKilled(CUnit &unit)
 	           UnitNumber(unit),
 	           unit.Type->Ident.c_str(),
 	           this->Type->Ident.c_str());
-	if (this->BuildingUnit == nullptr) {
+	if (!this->Finished && this->State < State_StartBuilding_Failed) {
 		AiReduceMadeInBuilt(*unit.Player->Ai, *this->Type);
 	}
 }
@@ -451,6 +451,11 @@ void COrder_Build::Execute(CUnit &unit) /* override */
 
 void COrder_Build::Cancel(CUnit &unit) /* override */
 {
+	// A forced move can flush a builder's orders on the way to the site.
+	// After placement the foundation owns the request, even for an inside builder.
+	if (!this->Finished && this->State < State_StartBuilding_Failed && unit.Player->AiEnabled && unit.Player->Ai) {
+		AiReduceMadeInBuilt(*unit.Player->Ai, *this->Type);
+	}
 	if (this->State == State_BuildFromOutside && this->BuildingUnit != nullptr && this->BuildingUnit->CurrentAction() == UnitAction::Built) {
 		COrder_Built &targetOrder = *static_cast<COrder_Built *>(this->BuildingUnit->CurrentOrder());
 		targetOrder.Cancel(*this->BuildingUnit);
