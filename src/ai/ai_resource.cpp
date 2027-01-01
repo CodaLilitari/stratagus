@@ -1135,21 +1135,21 @@ static void AiCollectResources()
 					}
 
 					for (int k = num_units_assigned[src_c] - 1; k >= 0 && !unit; --k) {
-						unit = units_assigned[src_c][k];
+						CUnit &worker = *units_assigned[src_c][k];
 
-						Assert(unit->CurrentAction() == UnitAction::Resource);
-						COrder_Resource &order = *static_cast<COrder_Resource *>(unit->CurrentOrder());
+						Assert(worker.CurrentAction() == UnitAction::Resource);
+						const auto &order = *static_cast<const COrder_Resource *>(worker.CurrentOrder());
 
 						if (order.IsGatheringFinished()) {
-							//worker returning with resource
+							// Keep the return trip intact and try another worker.
 							continue;
 						}
 
-						// unit can't harvest : next one
-						if (!unit->Type->ResInfo[c] || !AiAssignHarvester(*unit, c)) {
-							unit = nullptr;
+						if (!worker.Type->ResInfo[c] || !AiAssignHarvester(worker, c)) {
 							continue;
 						}
+
+						unit = &worker;
 
 						// Remove from src_c
 						units_assigned[src_c][k] = units_assigned[src_c][--num_units_assigned[src_c]];
