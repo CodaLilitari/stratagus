@@ -560,6 +560,7 @@ set(stratagus_tests_SRCS
 	tests/stratagus/test_media_pack.cpp
 	tests/stratagus/test_media_detail.cpp
 	tests/stratagus/test_minimap.cpp
+	tests/stratagus/test_selection.cpp
 	tools/media_recipe.cpp
 	tests/stratagus/test_trigger.cpp
 	tests/stratagus/test_unitptr.cpp

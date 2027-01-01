@@ -81,6 +81,8 @@ class Settings {
 	bool Inside;
 	bool AiExplores;
 	bool SimplifiedAutoTargeting;
+	bool AiChecksDependencies;
+	tolua_property unsigned int Flags;
 
 	bool GetUserGameSetting(int i);
 	void SetUserGameSetting(int i, bool v);
