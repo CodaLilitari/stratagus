@@ -61,9 +61,7 @@ enum {
 
 static bool CheckInvalidAutoCastVectors(const CUnit &unit)
 {
-	return ((unit.AutoCastSpell.empty() && unit.Type->CanCastSpell.empty())
-			|| (!unit.AutoCastSpell.empty() && !unit.Type->CanCastSpell.empty()
-				&& unit.AutoCastSpell.size() == unit.Type->CanCastSpell.size()));
+	return unit.AutoCastSpell.size() != unit.Type->CanCastSpell.size();
 }
 
 static void WarnInvalidAutoCastVectors(const CUnit &unit, const char *context)
