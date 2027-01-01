@@ -1,3 +1,21 @@
+# Stratagus · Coda Preview 4
+
+**Playing Warcraft II?** [Download the matching Wargus update](https://github.com/CodaLilitari/wargus/releases/tag/coda-preview-4). It already includes this engine and needs your own extracted game data.
+
+**Building or testing the engine?** [Get the Windows x64 engine](https://github.com/CodaLilitari/stratagus/releases/tag/coda-preview-4) or follow the [source and verification guide](doc/CodaPreview4.md). The binaries are unsigned community previews.
+
+This fork uses SDL3 for input, audio and presentation on the [Preview 4 tag](https://github.com/CodaLilitari/stratagus/tree/coda-preview-4). Windows choices include Direct3D 11, Direct3D 12, Vulkan, OpenGL and software rendering. The CPU still draws the logical playfield. A game can opt into locally prepared media and expose picture settings in its menus.
+
+- [Build settings and renderer switches](https://github.com/CodaLilitari/stratagus/blob/coda-preview-4/doc/SDL3.md)
+- [Local texture, voice and movie packs](https://github.com/CodaLilitari/stratagus/blob/coda-preview-4/doc/LocalMedia.md)
+- [Matching Wargus source](https://github.com/CodaLilitari/wargus/tree/coda-preview-4)
+
+The default branch keeps the upstream code baseline with these fork notes. Check out the tag to compile the preview.
+
+---
+
+## Upstream Stratagus
+
     _______________________________________________________________________
          _________ __                 __
         /   _____//  |_____________ _/  |______     ____  __ __  ______
@@ -19,12 +37,9 @@ Linux: [![Build Status](https://github.com/Wargus/stratagus/actions/workflows/ub
 
 macOS: [![Build Status](https://github.com/Wargus/stratagus/actions/workflows/macos.yml/badge.svg?branch=master)](https://github.com/Wargus/stratagus/actions/workflows/macos.yml)
 
-### Downloading
+### Upstream game downloads
 
-Stratagus is the engine, and players download a game built with it rather than
-the engine itself. The games are released together with the engine, under the
-same version number, and every one of them publishes a Windows installer, a
-macOS `dmg` and a Linux AppImage:
+The original projects publish their own game packages and platform builds.
 
 |Game                             |Latest stable                                    |Latest unstable                                             |
 |---------------------------------|-------------------------------------------------|------------------------------------------------------------|
